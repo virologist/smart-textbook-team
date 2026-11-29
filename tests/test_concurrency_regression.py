@@ -211,15 +211,29 @@ def _break_trace_schema_bad_count(src: Path) -> None:
 
     精确复原 R-B2 修复前的状态（`except JSONDecodeError: continue`）。
 
-    ⚠ 补丁必须**恰好命中一处** `bad += 1`（已核实全文件唯一）；命中多处说明
-      源码形态变了 ⇒ 负控制失真，须报错而非放过。
+    ⚠ 定位方式（★2026-11-29 B3 修复后改）：**不再依赖「`bad += 1` 全文唯一」**。
+      B3 修复（非 dict 的合法 JSON 也计坏行）后文件里有**两处** `bad += 1`：
+      ① 真坏行分支（`except _json.JSONDecodeError:` 之后）
+      ② 非 dict 分支（`if not isinstance(obj, dict):` 之后）
+      旧写法断言 `count == 1` ⇒ 修复后必然失败 ⇒ **负控制失真**。
+
+      改为**按上下文精确定位 ①**（真坏行计数）——这才是本负控制的语义目标
+      （复原 R-B2 修复前「非 JSON 行静默丢弃」），且对新增计数点免疫。
+      定位失败 ⇒ 报错而非放过（负控制失真比没有负控制更糟）。
     """
     txt = src.read_text(encoding='utf-8')
-    assert txt.count('                bad += 1') == 1, \
-        '负控制补丁未命中——trace_schema 的坏行计数形态已变（bad += 1 不再唯一）'
-    src.write_text(txt.replace('                bad += 1',
-                               '                pass  # NEG: bad count disabled'),
-                   encoding='utf-8')
+    # 锚点：真坏行分支的 except 行 + 其后的 bad += 1（缩进 16 空格）
+    anchor = "            except _json.JSONDecodeError:\n                bad += 1"
+    assert anchor in txt, (
+        '负控制补丁未命中——trace_schema 的真坏行计数形态已变'
+        '（找不到「except _json.JSONDecodeError:」后紧跟的 bad += 1）')
+    assert txt.count(anchor) == 1, (
+        f'负控制锚点不唯一（命中 {txt.count(anchor)} 处）⇒ 源码形态已变，'
+        '负控制会失真')
+    txt = txt.replace(anchor,
+                      "            except _json.JSONDecodeError:\n"
+                      "                pass  # NEG: bad count disabled")
+    src.write_text(txt, encoding='utf-8')
 
 
 @contextlib.contextmanager
@@ -1187,6 +1201,71 @@ class TestNegativeControlIsNotVacuous:
             records, bad = trace_schema.read_trace_lines(p)
         assert bad == 1, f"坏行计数应为 1，实际 {bad}"
         assert len(records) == 2, f"好行应被保留 2 条，实际 {len(records)}"
+
+    def test_D4_non_dict_json_lines_counted_as_bad(self, scratch):
+        """D4（★B3 回归护栏）：**合法 JSON 但非 dict** 的行必须计坏行。
+
+        背景（2026-11-29 全库审计发现）：read_trace_lines 此前只把
+        **非 JSON 行**计为坏行；`123` / `"abc"` / `null` / `[1,2]` 这类
+        **合法 JSON 但非 dict** 的行既不计坏行、也不被剔除，仍被 append
+        进 records ⇒ 下游按 dict 取键时
+        `AttributeError: 'int' object has no attribute 'get'` **崩溃**。
+        实测受害下游：budget_guard.compute_budget、record_trace.tokens_summary
+        （均直接崩）；contract_check._trace_records（有 isinstance 过滤 ⇒ 不崩，
+        但**静默丢弃**、不计数、不告警）。
+
+        本例锁三条语义：
+          ① 非 dict 行计入 bad（与真坏行同等处理）
+          ② 非 dict 行**不进** records（records 必须全是 dict）
+          ③ 计数可感知——bad_lines 透传到下游输出，不被静默吞掉
+        """
+        with _assert_production_modules_intact():
+            p = scratch / 'trace.jsonl'
+            p.write_text(
+                '{"a":1}\n'      # 好行（dict）
+                '123\n'          # 合法 JSON 非 dict
+                '"abc"\n'        # 合法 JSON 非 dict
+                'null\n'         # 合法 JSON 非 dict
+                '[1,2]\n'        # 合法 JSON 非 dict
+                '坏行\n',        # 真坏行（非 JSON）
+                encoding='utf-8')
+
+            records, bad = trace_schema.read_trace_lines(p)
+
+        assert bad == 5, (
+            f"坏行计数应为 5（4 个非 dict + 1 个真坏行），实际 {bad}")
+        assert len(records) == 1, (
+            f"records 只应保留 1 条好行，实际 {len(records)}")
+        assert all(isinstance(r, dict) for r in records), (
+            'records 混入了非 dict 记录 ⇒ 下游按 dict 取键会 AttributeError 崩溃')
+        assert records[0] == {'a': 1}, f"好行内容被改写：{records[0]!r}"
+
+    def test_D5_non_dict_trace_line_does_not_crash_budget_guard(self, scratch):
+        """D5（★B3 回归护栏·下游）：非 dict 的 trace 行**不得**让下游崩。
+
+        这是 D4 的**下游证据**：D4 只验读端语义，本例验「读端修好 ⇒
+        下游真的不再崩」。修复前 budget_guard.compute_budget 会在
+        `t.get('tokens_in')` 处抛 AttributeError（实测复现）。
+
+        同时验「坏行计数可感知」——budget_guard 的输出必须带上坏行数，
+        不能因为「不崩了」就变成「静默丢弃」（本仓原则：不得静默）。
+        """
+        root = scratch / 'wr_b3'
+        (root / '运行态').mkdir(parents=True, exist_ok=True)
+        (root / '运行态' / 'trace.jsonl').write_text(
+            '{"phase":"PRODUCE","tokens_in":100,"tokens_out":50}\n'
+            '123\n'                       # 合法 JSON 非 dict
+            '{"phase":"PRODUCE","tokens_in":100,"tokens_out":50}\n',
+            encoding='utf-8')
+
+        with _assert_production_modules_intact():
+            report = budget_guard.compute_budget(root)
+
+        assert report.get('total_tokens') == 300, (
+            f"好行 token 应完整计入 300，实际 {report.get('total_tokens')}")
+        assert report.get('bad_trace_lines') == 1, (
+            f"坏行计数应为 1（须可感知，不得静默），"
+            f"实际 {report.get('bad_trace_lines')}")
 
 
 if __name__ == '__main__':

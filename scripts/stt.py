@@ -112,7 +112,6 @@ def _run_consistency(root: str) -> int:
 def cmd_gate(args: argparse.Namespace) -> int:
     phase = args.phase.lower()
     strict = not args.no_strict
-    ed = resolve_expert_dir()
     work_root = args.work_root
     chapter = args.chapter
 

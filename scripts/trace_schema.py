@@ -116,8 +116,23 @@ REVIEW_TASK_TYPES = (
 def read_trace_lines(path):
     """读 trace.jsonl。返回 (有效记录列表, 坏行数)。
 
-    坏行 = 非 JSON 行（截断/损坏）。坏行不计入记录，但**必须显式返回计数**，
+    坏行 = 无法作为执行记录使用的行。坏行不计入记录，但**必须显式返回计数**，
     由调用方决定如何告警——预算判定须让「数据不完整」可感知，不得静默。
+
+    ★B3（2026-11-29 全库审计发现并修复）：坏行此前**只认「非 JSON 行」**
+    （`except JSONDecodeError: bad += 1`）；**合法 JSON 但非 dict 的行**
+    （`123` / `"abc"` / `null` / `[1,2]`）既不计坏行、也不被剔除，
+    仍被 append 进 records ⇒ 下游按 dict 取键时
+    `AttributeError: 'int' object has no attribute 'get'` **崩溃**。
+    实测复现：5 行混合输入 ⇒ bad=1、records 含 4 个非 dict。
+    受害下游（全部经由本 SSOT 读端）：`budget_guard.compute_budget`
+    （`t.get(...)` 直接崩）、`record_trace.tokens_summary`（`rec.get(...)` 直接崩）、
+    `contract_check._trace_records`（有 isinstance 过滤 ⇒ 不崩，但**静默丢弃**、
+    不计数、不告警 ⇒ 证据分母缩小不可感知）。
+
+    修法：**非 dict 的合法 JSON 也算坏行**——它同样无法作为执行记录使用，
+    语义上与坏行一致。改在此处（SSOT）⇒ 四个读端一次性受益，
+    且**返回签名 `(records, bad)` 不变** ⇒ 零调用方破坏。
     """
     import json as _json
     from pathlib import Path as _Path
@@ -131,8 +146,14 @@ def read_trace_lines(path):
             if not line:
                 continue
             try:
-                records.append(_json.loads(line))
+                obj = _json.loads(line)
             except _json.JSONDecodeError:
                 bad += 1
+                continue
+            # ★合法 JSON 但非 dict ⇒ 同样是坏行（见上方 B3 说明）
+            if not isinstance(obj, dict):
+                bad += 1
+                continue
+            records.append(obj)
     return records, bad
 

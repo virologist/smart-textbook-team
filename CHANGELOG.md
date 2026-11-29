@@ -3,6 +3,33 @@
 All notable changes to **smart-textbook-team** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-11-29 全库代码审计批（B1–B5 + B3-R）
+
+> 来源：`04-test/全库代码审计报告-2026-11-29.md`（主理人独立静态扫描；四名成员分线因 429 中断，
+> 报告已标注哪些结论未经交叉验证）。本批只入库「已修复且已独立复核」的 6 项；
+> 报告 §1–§6 中未修项（F3 / I2 / I3 / R3–R5 / D1 / D2 / T1–T4 / N2 / N3）仍挂审计台账，不计入本批。
+
+### Fixed
+- **B1 `check_manuscript.py:557`**：`except TimeoutExpired:` → `except subprocess.TimeoutExpired:`。
+  该名字从未 import；而 `except` 子句**只在异常真的发生时才求值** ⇒ 平时完全隐形，
+  一遇降级直执行超时反而抛 `NameError`，把「可诊断的降级」变成「不可诊断的崩溃」。
+- **B3 `trace_schema.read_trace_lines`**：合法 JSON 但**非 dict** 的行（`123` / `"abc"` / `null` / `[1,2]`）
+  此前既不计坏行、也不剔除，直接进 records ⇒ 下游按 dict 取键崩溃。现计坏行并剔除。
+  改在 SSOT 读端 ⇒ 四个下游一次性受益；返回签名 `(records, bad)` 不变 ⇒ 零调用方破坏。
+- **B2 `scheduler.py`** docstring：补退出码 `5`（波次状态落盘失败）声明——此前实现处注释称
+  「退出码严格对齐文档」，文档却无此码，属自相矛盾。
+- **B4 `e3_window.py`**：删未使用 `import os`。**B5 `stt.py`**：删未使用 `ed = resolve_expert_dir()`。
+
+### Added
+- **B3-R `tests/test_concurrency_regression.py`**：新增 D4/D5 两用例（非 dict 行计坏行、
+  两个直接受害下游不再崩），并改 C4 的负控制定位方式；回退 B3 后 D4/D5 立即立红。
+
+### Verified
+- 独立复核（2026-11-30）：`pytest tests/` **526 passed / 3 skipped**，与审计报告口径一致。
+  ⚠ 可复现的环境坑：若 `TMPDIR` 落在受限沙箱（`pytest-of-*` 由沙箱 shim 接管），
+  `tests/test_md_links.py` 整组以 `FileExistsError` error——**是环境问题不是本批回归**；
+  指定可写 `TMPDIR` 后该文件 **12/12 通过**。
+
 ## [2.20.2] — 2026-11-27 ★P3.5 遗留闭环（计数类事实声明门禁 D8 + 并发安全原语回归用例 + PK-TEST-01 晋升）
 
 ### 背景

@@ -554,7 +554,13 @@ def _exec_nb_fallback(nb_path: Path, timeout: int, reason: str) -> tuple[bool | 
         r2 = subprocess.run(
             [sys.executable, "-c", script], capture_output=True, text=True,
             timeout=timeout, cwd=str(nb_path.parent))
-    except TimeoutExpired:
+    except subprocess.TimeoutExpired:
+        # ★B1（2026-11-29 全库审计发现并修复）：原写 `except TimeoutExpired:`，
+        #   漏了 `subprocess.` 前缀 ⇒ 该名字从未被 import。
+        #   **except 子句只在异常真的发生时才求值** ⇒ 平时（不超时）完全隐形，
+        #   一旦子进程超时反而抛 `NameError: name 'TimeoutExpired' is not defined`
+        #   ⇒ 本应返回的「降级直执行亦超时」友好判定被崩溃取代。
+        #   同文件 :524 的 nbconvert 分支用的是正确写法 `subprocess.TimeoutExpired`。
         return False, f"{reason} → 降级直执行亦超时 >{timeout}s"
     except FileNotFoundError:
         return None, "python 解释器不可用（无法执行校验）"
