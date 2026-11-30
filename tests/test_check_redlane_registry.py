@@ -102,3 +102,19 @@ def test_redlane_install_ps1_drift_is_caught():
     assert r.returncode == 1, r.stdout + r.stderr
     assert "[FAIL] R1-R5" in r.stdout
     assert "install.ps1" in r.stdout
+
+
+def test_redlane_read_error_exits_2():
+    """F3（2026-11-30）：核心声明文件读不出来 ⇒ exit 2，且诊断是「读取失败」。
+
+    ★负控制形态：plugin.json 前置非法 UTF-8 字节。修复前的 `_read` 用
+      `errors="ignore"` 丢弃坏字节，剩余内容仍是合法 JSON ⇒ 版本照常解析
+      ⇒ **全 PASS（rc=0）**，文件已损坏而门禁毫无察觉。这才是最隐蔽的假绿。
+    """
+    d = _make_pkg("2.20.3")
+    (d / ".claude-plugin" / "plugin.json").write_bytes(
+        b"\xff\xfe{\"name\": \"x\", \"version\": \"2.20.3\"}\n")
+    r = _run(d)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "读取失败" in r.stderr
+    assert "[PASS]" not in r.stdout

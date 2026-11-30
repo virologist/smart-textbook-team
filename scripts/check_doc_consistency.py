@@ -73,7 +73,7 @@ check_doc_consistency.py — 文档计数/量纲/编号/归属一致性门禁（
 
 退出码
 ------------------------------------------------------------------------------
-  0 一致 | 1 发现不一致 | 2 权威源不可用或判据自身失效
+  0 一致 | 1 发现不一致 | 2 权威源不可用、扫描源读取失败或判据自身失效
 ==============================================================================
 """
 from __future__ import annotations
@@ -83,6 +83,9 @@ import json
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import ReadError, read_text  # noqa: E402  F3：读端 SSOT
 
 # 扫描范围：包内全部 markdown（不含 vendor/ 与 .git/）
 SCAN_DIRS = ("agents", "skills", "references", "scripts")
@@ -163,15 +166,24 @@ RE_OL_ITEM = re.compile(r"^(\s*)(\d+)\.\s+\S")
 RE_OWN_ROW = re.compile(r"^\|\s*`([^`]+)`\s*\|\s*([^|]+?)\s*\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|")
 
 
-def _read(p: Path) -> str:
-    try:
-        return p.read_text(encoding="utf-8")
-    except OSError:
-        return ""
+def _read(p: Path) -> str | None:
+    """读文本：不存在 → None，读不出来 → 抛 ReadError（F3，2026-11-30）。
+
+    ★修复前的病灶：`except OSError: return ""` 把「读失败」压成空串，
+      而空串在下游等价于「该文件没有可判定内容」⇒ D1–D6/D8 对它零命中
+      ⇒ 门禁绿灯。编码错、权限缺、扫描后文件被删，全都能静默 PASS。
+      现在读失败一律抛 ReadError（上抛到 main → exit 2「判据没跑」），
+      绝不允许降级为空串。
+    """
+    return read_text(p)
 
 
 def _iter_md(root: Path):
-    """产出 (相对路径, 全文) —— 跳过免疫文件与 vendor/.git。"""
+    """产出 (相对路径, 全文) —— 跳过免疫文件与 vendor/.git。
+
+    读取失败抛 ReadError（不吞）；文件在 rglob 之后消失（竞态）则跳过——
+    这一支不会造成假绿：文件已不在扫描面内，不存在「有内容却漏检」。
+    """
     for d in SCAN_DIRS:
         base = root / d
         if not base.is_dir():
@@ -179,7 +191,10 @@ def _iter_md(root: Path):
         for p in sorted(base.rglob("*.md")):
             if p.name in IMMUNE_FILES or "vendor" in p.parts:
                 continue
-            yield str(p.relative_to(root)), _read(p)
+            text = _read(p)
+            if text is None:
+                continue
+            yield str(p.relative_to(root)), text
     for f in SCAN_FILES:
         p = root / f
         # ★v2.20.0（2026-11-27，主理人独立复核发现并修复；coder-A 复核指出影响面应为 D1–D4）：
@@ -191,7 +206,10 @@ def _iter_md(root: Path):
         #   **唯一扫描入口**（D5/D6 直读 path-ownership.md、D7 直读契约 JSON，
         #   均不经此函数）⇒ 原写「D1+D2」少报两条（D3/D4），应为 D1–D4。
         if p.is_file() and p.name not in IMMUNE_FILES:
-            yield f, _read(p)
+            text = _read(p)
+            if text is None:
+                continue
+            yield f, text
 
 
 def _lines_with_no_ignore(text: str):
@@ -490,10 +508,13 @@ def count_run_all_steps(root: Path):
     p = root / "tests" / "run_all.py"
     if not p.is_file():
         return None
+    text = _read(p)
+    if text is None:      # is_file() 之后消失（竞态）→ 判据失效，不冒充满分
+        return None
     try:
         import ast
-        tree = ast.parse(_read(p))
-    except (OSError, SyntaxError, ValueError):
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
         return None
     for node in tree.body:
         if isinstance(node, ast.Assign):
@@ -515,6 +536,8 @@ def parse_task_type_count(root: Path):
     if not p.is_file():
         return None, []
     text = _read(p)
+    if text is None:      # 竞态消失 → 与「权威源不可用」同等处理（D1 判 FAIL）
+        return None, []
     if "## 1. task_type" not in text:
         return None, []
     sec = text.split("## 1. task_type", 1)[1]
@@ -592,15 +615,15 @@ def check(root: Path, verbose: bool = False):
 
     # ── D5/D6：path-ownership 归属唯一性与无主路径 ────────────────────────
     po = root / "references" / "path-ownership.md"
-    if not po.is_file():
+    po_text = _read(po)
+    if po_text is None:
         add("D5", "path-ownership 表扩展名归属唯一", False,
-            "references/path-ownership.md 不存在——无法校验")
+            "references/path-ownership.md 不存在或读取时消失——无法校验")
         add("D6", "path-ownership 表内扩展名均有归属行", False,
-            "references/path-ownership.md 不存在——无法校验")
+            "references/path-ownership.md 不存在或读取时消失——无法校验")
     else:
-        text = _read(po)
         rows = []
-        for ln, line in enumerate(text.splitlines(), 1):
+        for ln, line in enumerate(po_text.splitlines(), 1):
             m = RE_OWN_ROW.match(line.strip())
             if not m:
                 continue
@@ -719,7 +742,7 @@ def check(root: Path, verbose: bool = False):
         #     判据：正文（§1-§2 表格区）提到的扩展名必须能在归属行里找到；
         #     变更记录是历史叙述，按定义可提旧名 → 排除。
         notes_po = []
-        body = text.split("## 3. 资源冲突仲裁")[0]
+        body = po_text.split("## 3. 资源冲突仲裁")[0]
         body = re.sub(r"```.*?```", "", body, flags=re.S)      # 去掉代码块
         body = re.sub(r"^>.*$", "", body, flags=re.M)            # 去掉引用块
         # 归属行覆盖到的扩展名
@@ -802,10 +825,11 @@ def check(root: Path, verbose: bool = False):
         # ── SSOT-1：CI workflow step 数 ──────────────────────────────────
         wf_p = root / ".github" / "workflows" / "harness-gate.yml"
         ci_steps = None
-        if not wf_p.is_file():
-            bad_d8.append(".github/workflows/harness-gate.yml 不存在——判据失效")
+        wf_text = _read(wf_p)
+        if wf_text is None:
+            bad_d8.append(".github/workflows/harness-gate.yml 不存在或读取时消失——判据失效")
         else:
-            per_job = count_workflow_steps_per_job(_read(wf_p))
+            per_job = count_workflow_steps_per_job(wf_text)
             if not per_job:
                 bad_d8.append("harness-gate.yml 解析不出 job 的 steps——判据失效")
             else:
@@ -838,6 +862,11 @@ def check(root: Path, verbose: bool = False):
                         if claimed != run_steps:
                             bad_d8.append(
                                 f"{rel}:{ln} 声明 {claimed} 条门禁，实际 {run_steps} 条")
+        else:
+            # ★F3 连带（2026-11-30）：此前 run_steps 为 None 时整条 8b 判据被
+            #   静默跳过 —— SSOT 不可用反而绿灯。改为显式失败：判据失效 ≠ 通过。
+            bad_d8.append("tests/run_all.py 不存在或 STEPS 解析不出——"
+                          "本地门禁条数 SSOT 不可用，判据失效")
 
         add("D8", "计数类事实声明与 SSOT 一致（CI 步数 / 本地门禁条数）",
             not bad_d8, "; ".join(bad_d8[:8]))
@@ -846,6 +875,10 @@ def check(root: Path, verbose: bool = False):
         if run_steps is not None:
             notes.append(f"D8：本地机械门禁条数实测 {run_steps}"
                          "（tests/run_all.py STEPS 长度 − 1，与 run_all.py 运行时 print 同源）")
+    except ReadError:
+        # 读失败是环境故障（exit 2「判据没跑」），不得伪装成 D8 判据 FAIL 的
+        # 「判据执行异常」，更不得被吞成绿灯 —— 上抛到 main 统一出口。
+        raise
     except Exception as e:  # 判据自身崩 → 显式失败，不静默
         add("D8", "计数类事实声明与 SSOT 一致（CI 步数 / 本地门禁条数）",
             False, f"判据执行异常: {e}")
@@ -891,7 +924,14 @@ def main():
     if not root.is_dir():
         print(f"根目录不存在: {root}", file=sys.stderr)
         return 2
-    items, failed, notes = check(root, verbose=args.verbose)
+    try:
+        items, failed, notes = check(root, verbose=args.verbose)
+    except ReadError as e:
+        # F3（2026-11-30）：扫描源读不出来 ⇒ 判据根本没跑完整，不得出报告。
+        # 退出码 2 与 check_skill_frontmatter / check_test_prompts 的
+        # 「判据没跑 ≠ FAIL」约定一致。
+        print(f"✗ 扫描源读取失败（判据没跑，不得视为通过）：{e}", file=sys.stderr)
+        return 2
     return emit(items, failed, notes, args.json, args.verbose)
 
 

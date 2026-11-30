@@ -35,6 +35,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import ReadError, read_text  # noqa: E402  F3：读端 SSOT
+
 RE_README = re.compile(r"版本\s+(\d+\.\d+\.\d+)")
 RE_INSTALL = re.compile(r'VERSION="(\d+\.\d+\.\d+)"')
 RE_CHANGELOG = re.compile(r"^##\s*\[(\d+\.\d+\.\d+)\]", re.M)
@@ -42,8 +45,13 @@ RE_INSTALL_PS1 = re.compile(r"\$VERSION\s*=\s*'(\d+\.\d+\.\d+)'")
 
 
 def _read(p: str) -> str | None:
-    fp = Path(p)
-    return fp.read_text(encoding="utf-8", errors="ignore") if fp.is_file() else None
+    """读文本：不存在 → None，读不出来 → 抛 ReadError（F3，2026-11-30）。
+
+    ★修复前用 `errors="ignore"`：非法字节被静默丢弃，正则仍能在残缺文本上
+      跑完 ⇒ 版本号可能解析不出来，被报成「声明缺失/无法解析」（内容缺陷），
+      而真实原因是编码或权限（环境故障）。现改为严格 UTF-8 + 三态返回。
+    """
+    return read_text(p)
 
 
 def _json(p: str) -> dict | None:
@@ -57,6 +65,19 @@ def _json(p: str) -> dict | None:
 
 
 def check(root: str) -> dict:
+    """（外层）版本声明自洽 + 红道登记；读失败升级为 exit 2 错误报告。
+
+    F3（2026-11-30）：核心声明文件读不出来时必须是「判据没跑」（exit 2），
+    不得被报成「核心版本声明缺失或无法解析」——后者会误导人去找内容问题。
+    """
+    try:
+        return _check_impl(root)
+    except ReadError as e:
+        return {"ok": False, "exit": 2,
+                "error": f"版本声明源读取失败（判据没跑，不得视为通过）：{e}"}
+
+
+def _check_impl(root: str) -> dict:
     root_p = Path(root)
     if not root_p.is_dir():
         return {"ok": False, "exit": 2, "error": f"包根不存在：{root}"}

@@ -3,6 +3,42 @@
 All notable changes to **smart-textbook-team** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.20.4] — 2026-11-30 ★F3 读端三态契约：堵住「读不出来 = 空文件 = 绿灯」这条假绿通道
+
+> 审计报告 `04-test/全库代码审计报告-2026-11-29.md` 的 F3 项。四个门禁脚本各自手抄的
+> `_read()` 把**读取失败**与**文件不存在**一起压成空串；空串在下游等价于「该文件没有任何
+> 可判定内容」⇒ 判据零命中 ⇒ 门禁绿灯。本版把读端收拢为 `_common.read_text()` 单点实现
+> （``str`` / ``None`` / 抛 `ReadError` 三态），四个脚本一行接入，全部调用点按缺席/故障分治。
+
+### Fixed
+- **F3 读端 SSOT（新增 `_common.read_text` / `ReadError`）**：`_read(p) -> str | None`，
+  读不出来抛 `ReadError` 而非返回空串。四个脚本的 `_read` 改为薄封装，实现单点、修一处全修。
+- **假绿实证（修复前 → 修复后）**：
+
+  | 场景 | 修复前 | 修复后 |
+  |---|---|---|
+  | `check_doc_consistency`：37KB 核心成员文档 `chmod 000` | **rc=0，D1–D8 全绿** | rc=2，报出文件与 `PermissionError` |
+  | `check_redlane_registry`：`plugin.json` 前置非法 UTF-8 字节 | **rc=0，R1–R6 全 PASS** | rc=2，报出文件与 `UnicodeDecodeError` |
+  | `check_skill_frontmatter`：`SKILL.md` 非法编码 | rc=1，误报「文件为空」+「缺记录节」双缺陷 | rc=2，「读取失败（判据没跑）」 |
+  | `check_test_prompts`：`SKILL.md` 非法编码 | rc=1，误报 T5「引用了不存在的标识」 | rc=2，同上 |
+
+  前两行是真假绿（故障被吞成绿灯）；后两行是假红 + 误诊（把环境故障报成内容缺陷）。
+- **`check_doc_consistency` D8 8b 断口**：`count_run_all_steps()` 返回 `None`（SSOT 不可用）时
+  整条判据被 `if run_steps is not None:` **静默跳过** —— SSOT 缺失反而绿灯。现改为显式 FAIL
+  「本地门禁条数 SSOT 不可用，判据失效」。
+- **`check_doc_consistency` D8 `except` 分治**：`except Exception` 会把 `ReadError` 吞成
+  「D8 判据执行异常」这条内容层 FAIL，掩盖真实的环境故障。现前置 `except ReadError: raise`，
+  由 `main` 统一出口为 exit 2。
+- **`check_doc_consistency` D5/D6 变量泄漏**：D6 的 `body = text.split(...)` 依赖同名局部变量，
+  `text` 在 D6 作用域内已不再赋值 ⇒ 会用到 D4 循环残留的**上一个文件全文**（实测报出
+  「`.cursor` 在表中被提及但无归属行」这种凭空错误）。现统一为 `po_text`。
+
+### Added
+- `tests/test_doc_consistency.py` 增 3 例：`ReadError` 必须抛出 / 不存在必须返回 `None` /
+  本地 SSOT 缺失时 D8 必须 FAIL。
+- `tests/test_check_redlane_registry.py` 增 1 例：核心声明文件非法编码 ⇒ exit 2 且不出现 `[PASS]`。
+- README 增「门禁脚本读端契约」节，显式登记 `_read(p) -> str | None` 签名与三态语义。
+
 ## [2.20.3] — 2026-11-30 ★全库审计闭环 + 代码级静态检查门禁 + CHANGELOG 版本史归并
 
 > 来源：`04-test/全库代码审计报告-2026-11-29.md`（主理人独立静态扫描；四名成员分线因 429 中断，

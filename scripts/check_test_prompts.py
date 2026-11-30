@@ -58,6 +58,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import ReadError, read_text  # noqa: E402  F3：读端 SSOT
+
 # ── 判据常量 ────────────────────────────────────────────────────────────
 
 # T5：从 expected 中抽取「可核验标识」的四种形态
@@ -108,11 +111,16 @@ EXEMPT_SKILLS: dict[str, str] = {
 }
 
 
-def _read(p: Path) -> str:
-    try:
-        return p.read_text(encoding="utf-8")
-    except Exception:
-        return ""
+def _read(p: Path) -> str | None:
+    """读文本：不存在 → None，读不出来 → 抛 ReadError（F3，2026-11-30）。
+
+    ★修复前：`except Exception: return ""` ⇒ 读失败被压成空串。
+      空串进 token 池只会让池**偏小**（判定更保守，不会假绿），但
+      「SKILL.md 读不出 ⇒ version 解析为空」会让 T7 版本对齐给出误导性
+      FAIL 诊断，且把环境故障伪装成内容缺陷。现在读失败抛 ReadError，
+      由 run() 升级为 exit 2「判据没跑」。
+    """
+    return read_text(p)
 
 
 def collect_identifiers(text: str) -> set[str]:
@@ -155,7 +163,10 @@ def build_pool(root: Path) -> tuple[set[str], set[str]]:
                 # ★门禁自身与被检文件都不进 token 池（见 POOL_EXCLUDE_NAMES / GATE_SELF_NAME）
                 if p.name in POOL_EXCLUDE_NAMES or p.name == GATE_SELF_NAME:
                     continue
-                tokens |= collect_identifiers(_read(p))
+                txt = _read(p)
+                if txt is None:      # rglob 命中后消失（竞态）→ 池少一个源，判定更保守
+                    continue
+                tokens |= collect_identifiers(txt)
     return file_names, tokens
 
 
@@ -189,7 +200,9 @@ def build_own_domain(skill_dir: Path) -> str:
     files = [skill_dir / "SKILL.md"] + sorted(skill_dir.glob("references/*.md"))
     for f in files:
         if f.is_file():
-            chunks.append(_read(f))
+            txt = _read(f)
+            if txt is not None:     # 竞态消失 → 域少一段，判定更保守（不会假绿）
+                chunks.append(txt)
     return "\n".join(chunks)
 
 
@@ -206,8 +219,13 @@ def locate_in_domain(ident: str, domain: str) -> bool:
 
 
 def read_skill_version(skill_dir: Path) -> str:
-    """读取 Skill frontmatter 的 version（零依赖行解析，不用 PyYAML）。"""
+    """读取 Skill frontmatter 的 version（零依赖行解析，不用 PyYAML）。
+
+    文件不存在返回 ""（调用点按「无版本」处理）；读失败抛 ReadError。
+    """
     text = _read(skill_dir / "SKILL.md")
+    if text is None:
+        return ""
     m = re.search(r"^version:\s*(.+?)\s*$", text, re.M)
     return m.group(1).strip() if m else ""
 
@@ -351,6 +369,20 @@ def check_skill_dir(skill_dir: Path, file_names: set[str], tokens: set[str]) -> 
 
 
 def run(root: Path) -> dict:
+    """（外层）执行 T1–T7；把读取失败升级为「判据没跑」错误报告。
+
+    F3（2026-11-30）：读失败（权限 / 非 UTF-8）不得被当成「文件是空的」
+    继续跑判据——那会把环境故障伪装成内容缺陷，甚至给出误导性绿灯。
+    统一收口为 `error` 字典 ⇒ main 走 exit 2 分支（判据没跑 ≠ FAIL）。
+    """
+    try:
+        return _run_impl(root)
+    except ReadError as e:
+        return {"ok": False, "error": f"读取失败（判据没跑，不得视为通过）：{e}",
+                "fails": [], "checked": 0, "total_fails": 0}
+
+
+def _run_impl(root: Path) -> dict:
     skills_dir = root / "skills"
     if not skills_dir.is_dir():
         return {"ok": False, "error": f"未找到 skills 目录：{skills_dir}", "fails": [],

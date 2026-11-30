@@ -226,8 +226,10 @@ def test_d8_ssot_is_not_hardcoded(sandbox_pkg):
     追加一条 STEPS ⇒ 本地门禁条数必须随之 +1。
     """
     mod = _load_gate(sandbox_pkg)
+    # F3（2026-11-30）：`_read` 改为三态返回（str | None | 抛 ReadError），
+    # 测试侧按「成功读取」的确定前提取文本，故用 `or ""` 收窄 None 分支。
     ci_before = sum(mod.count_workflow_steps_per_job(
-        mod._read(sandbox_pkg / ".github" / "workflows" / "harness-gate.yml")).values())
+        mod._read(sandbox_pkg / ".github" / "workflows" / "harness-gate.yml") or "").values())
     gate_before = mod.count_run_all_steps(sandbox_pkg)
 
     # ① workflow 加一个 step（复制一条已有 step 的文本块）
@@ -239,7 +241,7 @@ def test_d8_ssot_is_not_hardcoded(sandbox_pkg):
     line_end = txt.find("\n", idx)
     wf.write_text(txt[:line_end + 1] + "      - name: D8 自证追加步\n"
                  + "        run: echo hi\n" + txt[line_end + 1:], encoding="utf-8")
-    ci_after = sum(mod.count_workflow_steps_per_job(mod._read(wf)).values())
+    ci_after = sum(mod.count_workflow_steps_per_job(mod._read(wf) or "").values())
     assert ci_after == ci_before + 1, f"workflow step 数未随实测变化：{ci_before} → {ci_after}"
 
     # ② run_all.py 追加一条 STEPS
@@ -253,6 +255,35 @@ def test_d8_ssot_is_not_hardcoded(sandbox_pkg):
     gate_after = mod.count_run_all_steps(sandbox_pkg)
     assert gate_after == gate_before + 1, \
         f"本地门禁条数未随实测变化：{gate_before} → {gate_after}"
+
+
+# ── F3（2026-11-30）：读端三态契约 ────────────────────────────────────────
+
+def test_read_error_is_not_swallowed(sandbox_pkg):
+    """读不出来的扫描源必须抛 ReadError（不得降级为空串放行）。
+
+    ★负控制形态：往 agents/ 写一个非 UTF-8 文件。修复前的 `_read`
+      `except OSError: return ""` 会把它压成空串 ⇒ D1–D4 零命中 ⇒ 门禁绿灯，
+      而文件内容其实一个字节都没被检查过。
+    """
+    mod = _load_gate(sandbox_pkg)
+    broken = sandbox_pkg / "agents" / "_f3_broken.md"
+    broken.write_bytes(b"\xff\xfe\x00 broken utf-8")
+    with pytest.raises(mod.ReadError):
+        list(mod._iter_md(sandbox_pkg))
+
+
+def test_missing_file_returns_none(sandbox_pkg):
+    """「不存在」与「读不出来」必须是两种返回，不能混同。"""
+    mod = _load_gate(sandbox_pkg)
+    assert mod._read(sandbox_pkg / "agents" / "_definitely_absent.md") is None
+
+
+def test_d8_fails_when_local_ssot_missing(sandbox_pkg):
+    """本地门禁条数 SSOT 缺失 ⇒ D8 必须显式 FAIL（此前是静默跳过 = 假绿）。"""
+    (sandbox_pkg / "tests" / "run_all.py").unlink()
+    failed, _items = _run_gate(sandbox_pkg)
+    assert "D8" in failed, "run_all.py 缺失时 D8 却通过 —— 8b 又被静默跳过了"
 
 
 def test_task_type_count_parsed_from_ssot():

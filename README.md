@@ -1,7 +1,7 @@
 # smart-textbook-team — 智能教材编写天团
 
 > 转换自 content-forge v5 多 Agent 框架（tb-writer 项目），适配 WorkBuddy 专家团规范 v2.0。
-> 版本 2.20.3 | 2026-11-30 | 作者 TZUVet ｜ 跨平台安装：`bash install.sh`（WorkBuddy / Claude Code / Claude Desktop / Cursor）
+> 版本 2.20.4 | 2026-11-30 | 作者 TZUVet ｜ 跨平台安装：`bash install.sh`（WorkBuddy / Claude Code / Claude Desktop / Cursor）
 > 进化状态：evo-2 → evo-16 共 15 轮进化，静态契约基准 330 计分项全绿（1.000，v2.17.0 三成员 +9 断言后实测）+ 路由评测 63/63（1.000，v2.18.2 fuzz 补 2 条题库审题样本）+ CI 门禁 31 步全绿；**10 个 skill**（agent-harness-protocol / book-orchestration / citation-verify / learn-protocol / manuscript-delivery / multi-agent-patterns / scientific-figure / task-router / team-generation / textbook-pipeline-workflow）——**10/10 均配契约评测用例**（`skills/*/test-prompts.json`，门禁 `check_test_prompts.py`）；主理人常驻核心 36.9KB（v2.19.0 实测）
 > **交付形态（v2.3.0）**：大学教材**书稿** —— `.md`（源，唯一编辑入口，**承载审稿修订语义**）+ `.docx`（交付格式 + Word 追踪修订审改载体，改后须回流 md）+ `_审阅.docx`（修订标记→Word 真修订）+ `.溯源.md`（自动生成），规格见 `skills/manuscript-delivery/SKILL.md`
 > **跨专业（v2.2.2）**：学科知识已外置为 profile —— `references/profiles/{veterinary|computer-science|law}.md`，新增学科只需复制改写该文件，**规范本体零学科常量**（默认 veterinary）；**学段判据同构外置（#71）**：`references/audience-profiles.md` 四档判据表 SSOT，通用层零学段常量（门禁同 check_domain_neutral）
@@ -21,6 +21,22 @@
 5. **防过度补全自检**（evo-12 补丁）：scout 结构化提取后逐字核对限定词（地名/年份/宿主/数值）vs 原文，不可定位则删除/降 [估]/标 [待核实]
 6. **R3 计时口径**（evo-12 补丁）：≤15 条按整批计，>15 条按节分批（≤10 条/批）恢复逐批计时
 7. **引用统计口径**（evo-12 补丁）：按「处数」计 + 唯一标识符数并报，如「[实] 8 处（唯一 PMID 5 个）」
+
+## 门禁脚本读端契约（v2.20.4）
+
+四个门禁脚本的文本读取统一走 `scripts/_common.py` 的 `read_text()`（单点实现），各脚本里的 `_read()` 只是薄封装。
+
+**签名**：`_read(p: Path) -> str | None` —— 读不出来时抛 `ReadError`（不是返回空串）。
+
+| 返回 / 异常 | 语义 | 调用点必须怎么处理 |
+|---|---|---|
+| `str` | 读取成功 | 正常走判据 |
+| `None` | 路径不存在（合法缺席） | 按缺席语义处理：跳过，或报「文件不存在——无法校验」 |
+| `ReadError` | 路径存在但读不出来（权限 / 非 UTF-8 / 竞态删除 / 误传目录） | 升级为「判据没跑」→ `exit 2`，**不得降级为空串** |
+
+**为什么不能返回空串**：空串在下游等价于「该文件里没有任何可判定内容」⇒ 判据零命中 ⇒ 门禁绿灯。v2.20.3 及以前的四份手抄实现分别用了 `except OSError`、`except Exception`、`errors="ignore"` 三种写法，实测结果是：**一份完全读不出来的 37KB 核心成员文档**和**一份前置非法字节的 `plugin.json`**，都能让门禁全绿通过。
+
+适用脚本：`check_skill_frontmatter.py` / `check_test_prompts.py` / `check_doc_consistency.py` / `check_redlane_registry.py`。
 
 ## 成员
 

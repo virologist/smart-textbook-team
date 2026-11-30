@@ -57,6 +57,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import ReadError, read_text  # noqa: E402  F3：读端 SSOT
+
 # ── 判据常量 ────────────────────────────────────────────────────────────
 
 # F1：合法 semver（严格三段；不带 v 前缀、不带预发布/构建后缀）
@@ -78,11 +81,15 @@ RE_FM_KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:\s*(.*)$")
 RE_ENTRY_BULLET = re.compile(r"^\s*[-*+]\s+(.*)$")
 
 
-def _read(p: Path) -> str:
-    try:
-        return p.read_text(encoding="utf-8")
-    except Exception:
-        return ""
+def _read(p: Path) -> str | None:
+    """读文本：不存在 → None，读不出来 → 抛 ReadError（F3，2026-11-30）。
+
+    ★修复前：`except Exception: return ""` ⇒ 读失败被压成空串，随后
+      `split_frontmatter([])` 报「文件为空」。方向虽是 FAIL（不会假绿），
+      但诊断把**环境故障**说成**内容缺陷**，排障会往错的方向走
+      （去查「为什么这个 SKILL.md 是空的」，而不是「为什么它读不出来」）。
+    """
+    return read_text(p)
 
 
 # ── frontmatter 解析（零依赖）────────────────────────────────────────────
@@ -234,6 +241,11 @@ def check_skill_dir(skill_dir: Path) -> list[dict]:
         fails.append({"id": cid, "skill": name, "detail": detail})
 
     text = _read(skill_md)
+    if text is None:
+        # 扫描列表用 is_file() 过滤过，走到这里说明文件在两次系统调用之间
+        # 消失（竞态）。这不是「内容为空」，给可区分的诊断后即返回。
+        add("F5", "SKILL.md 在扫描后消失（读取时已不存在）")
+        return fails
     lines = text.splitlines()
 
     # ── F5 frontmatter 边界完整 ──
@@ -287,7 +299,20 @@ def check_skill_dir(skill_dir: Path) -> list[dict]:
 
 
 def run(root: Path) -> dict:
-    """对包内全部 Skill 执行 F1–F5，返回结果字典。"""
+    """（外层）执行 F1–F5；把读取失败升级为「判据没跑」错误报告。
+
+    F3（2026-11-30）：读失败一律走 error 分支（main → exit 2），
+    不再降级成「文件为空」这一误导性 FAIL 诊断。
+    """
+    try:
+        return _run_impl(root)
+    except ReadError as e:
+        return {"ok": False, "error": f"读取失败（判据没跑，不得视为通过）：{e}",
+                "fails": [], "checked": 0, "total_fails": 0}
+
+
+def _run_impl(root: Path) -> dict:
+    """（内层）对包内全部 Skill 执行 F1–F5，返回结果字典。"""
     skills_dir = Path(root) / "skills"
     if not skills_dir.is_dir():
         return {"ok": False, "error": f"未找到 skills 目录：{skills_dir}", "fails": [],
