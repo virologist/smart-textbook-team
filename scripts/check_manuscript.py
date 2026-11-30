@@ -32,7 +32,7 @@ check_manuscript.py — 大学教材书稿校验器（门禁 4）
   4.8 习题位编号连续 / 4.9 思政融入点存在
   4.10 数据图 notebook（assets/{图号}.ipynb 存在且 cell 结构合规；v1.1.0 补实现）
   4.11 术语一致性（对照 profile §5.1 术语表，三级查找：禁用写法零出现/别名并存/首见；v1.1.0 补实现）
-  4.12 溯源表（存在 + [实] 条数==溯源行数；v1.1.0 补实现）
+  4.12 溯源表（存在 + 唯一标识符全覆盖 + 4.12d 逐处锚定；v1.1.0 补实现）
   4.13 修订态完整性（4.13a 标记成对合法 / 4.13b md==docx 修订数 / 4.13c 校稿结论；v1.1.0 新增）
   4.14 R5 硬门槛（r5-score.json 存在时：total≥80 ∧ total==Σ(维度×权重)/100 ∧
        权重和==100 ∧ 每维 ≥1 证据位置；不存在 → N/A 不阻塞——ADR-05 硬门槛落盘）
@@ -41,6 +41,7 @@ check_manuscript.py — 大学教材书稿校验器（门禁 4）
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import subprocess
@@ -336,8 +337,12 @@ def check_docx(docx_path: Path, r: Result) -> int:
         r.add("4.5", "docx 产物存在", False, f"未找到: {docx_path}")
         return -1
     try:
-        import docx as _docx  # noqa: F401
-    except ImportError:
+        # R4：本处只探测 python-docx 是否可用（实际使用在下方 `from docx import
+        # Document`）⇒ 用 find_spec 替代 `import docx as _docx  # noqa: F401`，
+        # 避免 pyflakes「imported but unused」（pyflakes 不读 noqa）。
+        if importlib.util.find_spec("docx") is None:
+            raise ImportError("python-docx 未安装")
+    except (ImportError, ValueError):
         r.warn("4.5", "python-docx 可用（docx 深度校验依赖）",
                "未安装 python-docx，跳过 4.5/4.6 深度校验")
         return -1
@@ -779,8 +784,12 @@ def check_provenance(text: str, work_root: Path, chapter: str, md_path: Path, r:
     P1-1 口径修复（真实章节实战暴露）：正文 `[实]` **处数**与溯源**行数**天然不等——
     同一 PMID 在不同节被引用多次（教材常态，一处引用多处出现）时处数 >> 行数，
     旧「处数==行数」恒 FAIL 且无法通过补日志修复（examiner 按标识符核验而非按处数）。
-    新口径：**唯一标识符覆盖**——正文出现的每个唯一 PMID/DOI 都必须在溯源表中有行；
-    溯源行数 == 唯一标识符数（日志按标识符一行，天然对齐 e2e 基线）。
+    新口径：**唯一标识符覆盖**——正文出现的每个唯一 PMID/DOI 都必须在溯源表中有行。
+
+    ⚠口径如实声明（R4，2026-11-30 对齐实现）：历史上还曾写过「溯源行数 == 唯一标识符数」
+    这一更严口径，但**实际未实现**——同一标识符可能分行记录（如正文/图表分列），
+    硬比较会误拦正常书稿；真要实现须先定义「冗余行」的合法例外。当前实现只有
+    覆盖判定（`cover_ok = not uncovered`），不比较行数。
     """
     # 正文 [实] 后随的标识符（教材格式：[实]（PMID:xxx / DOI:xxx））
     n_shi = len(re.findall(r"\[实[·\]]", text))
@@ -811,7 +820,6 @@ def check_provenance(text: str, work_root: Path, chapter: str, md_path: Path, r:
     rows_prov = [l for l in prov.splitlines()
                  if l.strip().startswith("|") and not l.strip().startswith("|--")
                  and not l.strip().startswith("| 序")]
-    n_rows = len(rows_prov)
     ids_in_prov = set()
     for s in rows_prov:
         for ident in re.findall(r"(PMID[:：]?\s*\d{5,9}|10\.\d{4,5}/\S+)", s):

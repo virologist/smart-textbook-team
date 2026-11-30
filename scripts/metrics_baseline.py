@@ -345,7 +345,8 @@ def main() -> int:
     p_cmp.add_argument('--chapter', default='', help='当前章（从基线池中排除自身）')
     p_cmp.add_argument('--json', default=None, help='输出对比结果 JSON')
 
-    p_lst = sub.add_parser('list', parents=[common], help='列出全部基线与 reset 分段')
+    # `list` 子命令无额外参数 ⇒ 不接返回值（add_parser 的副作用是注册子命令）
+    sub.add_parser('list', parents=[common], help='列出全部基线与 reset 分段')
 
     p_rst = sub.add_parser('reset', parents=[common], help='追加 reset 分段（不删历史）')
     p_rst.add_argument('--reason', required=True)

@@ -342,6 +342,18 @@ jobs:
       - name: 跨平台清单同步门禁
         run: python3 tests/test_manifest_sync.py
 
+      # R4（2026-11-30）：补代码级静态检查门禁。此前 CI 只有「文档声明↔脚本实现」
+      # 反查（check_declaration）与 pytest，没有 pyflakes/ruff 类代码级检查 ⇒
+      # `except TimeoutExpired:`（漏 `subprocess.` 前缀、该名从未 import）这类
+      # 「except 子句只在异常真发生时才求值」的 undefined name 长期潜伏（2026-11-29
+      # 审计 B1）。pyflakes 零配置即可抓 undefined name / 未使用导入·变量。
+      # 注：pyflakes 不读 `# noqa`，故探测型 import 已改用 importlib.util.find_spec。
+      - name: 代码级静态检查（pyflakes：未定义名 / 未使用导入·变量）
+        run: |
+          set -e
+          python3 -m pip install --quiet pyflakes
+          python3 -m pyflakes scripts/ tests/
+
       # A1（2026-11-16）：此前 CI 只单跑 6 个 pytest 文件，tests/ 下 23 个新增用例
       # 在 CI 上 0 收集却全绿 = 假绿。补全量 pytest step，与本地 run_all.py 同口径
       # （独立 --basetemp + 收集数自洽校验），确保远端真正执行全部用例。

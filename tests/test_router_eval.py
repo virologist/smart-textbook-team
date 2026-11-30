@@ -335,7 +335,7 @@ def main() -> int:
     print(f"\n{'=' * 60}")
     print(f"Router Eval 总分: {passed}/{total} ({score:.3f})")
     print(f"枚举来源: skill §1 SSOT 解析 ({len(TASK_TYPES)} 类) | 用例: {total}")
-    print(f"门槛: >= 0.80")
+    print("门槛: >= 0.80")
     print(f"{'=' * 60}")
     if failed:
         print(f"\n失败用例 ({failed}):")

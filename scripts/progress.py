@@ -709,13 +709,13 @@ def show(work_root: Path) -> int:
     # 缺陷 #3：在「下次恢复」空指引后增量附上推导出的下一相位（不改动既有段落）
     nxt = _next_pending_phase(text)
     if nxt:
-        print(f'## 下一个待执行相位（按 PHASE_ORDER 推导）')
-        print(f'')
+        print('## 下一个待执行相位（按 PHASE_ORDER 推导）')
+        print('')
         print(f'NEXT_PHASE={nxt}')
     else:
-        print(f'## 下一个待执行相位（按 PHASE_ORDER 推导）')
-        print(f'')
-        print(f'NEXT_PHASE=（全部章域相位已 DONE/SKIPPED — 章已完成）')
+        print('## 下一个待执行相位（按 PHASE_ORDER 推导）')
+        print('')
+        print('NEXT_PHASE=（全部章域相位已 DONE/SKIPPED — 章已完成）')
     return 0
 
 

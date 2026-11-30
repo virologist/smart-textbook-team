@@ -410,7 +410,7 @@ def main() -> int:
         # 介入阈值只认无前缀打回键（harness §0「评审申诉通道」两语义隔离）
         if not args.reject_key.startswith('appeal|') \
                 and counts[args.reject_key] >= REJECT_INTERVENTION_THRESHOLD:
-            print(f"INTERVENTION_TRIGGERED=1")
+            print("INTERVENTION_TRIGGERED=1")
             print(f"[介入协议自动触发] 打回计数 {counts[args.reject_key]} ≥ "
                   f"{REJECT_INTERVENTION_THRESHOLD}: key={args.reject_key}"
                   f"——按根因 A/B/C/D 切换策略,禁止借改名续命"

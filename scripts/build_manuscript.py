@@ -46,6 +46,7 @@ team-lead.md Phase ASSEMBLE 曾写「按 CHANGELOG 工具链 scripts/build_chapt
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import shutil
@@ -113,9 +114,11 @@ def check_deps() -> dict:
         "python_docx": None,
     }
     try:
-        import docx  # noqa: F401
-        deps["python_docx"] = "ok"
-    except ImportError:
+        # R4：用 find_spec 探测（本处只判可用性、不实际使用模块）⇒ 避免
+        # `import docx  # noqa: F401` 造成 pyflakes「imported but unused」
+        # （pyflakes 不读 noqa，会拦住 CI 的 pyflakes 门禁）。
+        deps["python_docx"] = "ok" if importlib.util.find_spec("docx") else None
+    except (ImportError, ValueError):
         deps["python_docx"] = None
     return deps
 
@@ -723,12 +726,15 @@ def postprocess_docx(docx_path: Path, chapter_title: str,
         # insert_page_field 同构;因 build_book 反向 import 本模块,不可回引,故内联）,
         # 且**不套吞错 except**——域写不进去必须当场炸。
         from docx.oxml import OxmlElement
-        from docx.oxml.ns import qn
+        # R4：本函数与 set_font 各自 import qn，pyflakes 会把它当「同名遮蔽」报噪
+        # 告警（实际分属不同函数作用域、无冲突）。改别名 _qn 消除噪音，
+        # 行为不变。
+        from docx.oxml.ns import qn as _qn
         run = fp.add_run()
-        fld_b = OxmlElement("w:fldChar"); fld_b.set(qn("w:fldCharType"), "begin")
-        instr = OxmlElement("w:instrText"); instr.set(qn("xml:space"), "preserve")
+        fld_b = OxmlElement("w:fldChar"); fld_b.set(_qn("w:fldCharType"), "begin")
+        instr = OxmlElement("w:instrText"); instr.set(_qn("xml:space"), "preserve")
         instr.text = " PAGE "
-        fld_e = OxmlElement("w:fldChar"); fld_e.set(qn("w:fldCharType"), "end")
+        fld_e = OxmlElement("w:fldChar"); fld_e.set(_qn("w:fldCharType"), "end")
         run._r.append(fld_b)
         run._r.append(instr)
         run._r.append(fld_e)

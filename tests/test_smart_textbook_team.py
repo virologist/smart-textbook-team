@@ -385,13 +385,10 @@ def check_pipeline(ck, expert_dir, plugin):
              "PROOFREAD" in lead and "quality-examiner" in lead
              and ("R4" in lead or "风格" in lead))
 
-    # C7b P0-3: 成员 MD 不写死 mcp__ 前缀（除 harness §5.1 白名单段）
-    # 实测命中行必须在 harness §5.1 的「实证背景/通用规则/豁免白名单」三段之一内
-    harness_5_1_text = read(os.path.join(expert_dir, "skills", "agent-harness-protocol", "SKILL.md"))
-    # 找 §5.1 起止行(粗粒度:从 "5.1 工具名" 到下一个 ## 或 6. 起)
-    h511_start = harness_5_1_text.find("### 5.1 工具名")
-    h511_end = harness_5_1_text.find("\n## ", h511_start + 1) if h511_start != -1 else -1
-    whitelist_section = harness_5_1_text[h511_start: h511_end] if h511_start != -1 else ""
+    # C7b P0-3: 成员 MD 与 citation-verify 不写死 mcp__ 前缀 —— **零容忍**
+    # （原设计打算按 harness §5.1 白名单段豁免，但 whitelist_section 算出即丢弃、
+    #   豁免分支从未启用 ⇒ 2026-11-30 R4 删除死变量并把注释口径对齐实现；
+    #   当前成员 MD/citation-verify 实测 0 命中，零容忍口径成立）
     bad_hits = []
     for md_name in ("didactic-architect", "literature-scout", "subject-writer",
                     "quality-examiner", "visual-instructional-designer",
@@ -1291,7 +1288,7 @@ def check_registration(ck, expert_dir, plugin):
         names = [p.get("name") for p in mp]
     registered = plugin.get("name") in names
     ck.check_env("E1a", "宿主 marketplace.json 存在（环境项·不计分）", True)
-    ck.check_env("E1b", f"专家已注册进 marketplace.json（环境项·不计分）",
+    ck.check_env("E1b", "专家已注册进 marketplace.json（环境项·不计分）",
                  registered, f"已注册: {names}")
     # E1c 降级为环境项（P0-2, 2026-10-15）：该标记由宿主安装器写入包外，
     # 实测本机 7 个专家包全部不存在 → git/CI 态恒失败，属伪阴性噪声。

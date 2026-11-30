@@ -207,8 +207,8 @@ def main() -> int:
                   f"按 harness §3.1 应触发 --skip-skill-preload 降级档，"
                   f"并在黑板 budget.cuts 记削减内容", file=sys.stderr)
         elif r['status'] == 'HARD_LIMIT_REACHED':
-            print(f"[预算耗尽] 已达章节硬上限 —— 按 harness §3「保存现场上报，"
-                  f"不静默丢弃」，禁止继续派工", file=sys.stderr)
+            print("[预算耗尽] 已达章节硬上限 —— 按 harness §3「保存现场上报，"
+                  "不静默丢弃」，禁止继续派工", file=sys.stderr)
 
     # R-B2（2026-11-23）：坏行 > 0 ⇒ trace 数据不完整。设计语义：不因坏行直接
     # 判超限（那会把「日志坏了」误当「预算爆了」），但也不能静默——告警 + 在

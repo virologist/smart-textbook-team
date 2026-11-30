@@ -186,7 +186,7 @@ def main() -> int:
                 print(f"  - {p}")
             return 1
         if n == 0:
-            print(f"✓ 未挂载外部判据 skill（N/A，规范见 references/skill-mounting.md）")
+            print("✓ 未挂载外部判据 skill（N/A，规范见 references/skill-mounting.md）")
             return 0
         print(f"✓ 外部 skill 挂载校验通过（{n} 个挂载，命名/frontmatter/双向一致全过）")
     return 0 if not problems else 1

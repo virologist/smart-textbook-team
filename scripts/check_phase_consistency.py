@@ -37,6 +37,7 @@ H15/P0-3/W4/R3/R1-R5…）。若把它们都要求「必须在 PHASE_ORDER 里�
   - 文件级：`CHANGELOG.md` / `skills/SKILL_CHANGELOG.md`（追加式历史流水）
   - 目录级：`03-code/`（批次交付说明，内含「旧名 → 新名」对照表与实跑输出原文，
     照抄原文是证据要求，加免检标记反而篡改证据）。需要时 `--include-delivery-docs` 纳入
+  - 目录级：`00_archive/`（历史归档，同上；归档内容按定义是历史原文，不参与活资产校验）
   - 行级：任何含 `phase-consistency:ignore` 的行（用于正文里的旧名→新名对照）
 
 用法:
@@ -77,7 +78,12 @@ SKIP_DIRS = {'.git', '.pytest_cache', 'node_modules', '__pycache__', '.venv',
              # 批次交付说明目录：内含「旧名 → 新名」对照表与实跑输出原文，
              # 照抄原文是证据要求，给它加免检标记反而会篡改证据。
              # 需要连它一起查时加 --include-delivery-docs。
-             '03-code'}
+             '03-code',
+             # 历史归档目录（`docs/00_archive/`：CHANGELOG 历史 Unreleased 段、
+             # 旧审计报告等）。同理——归档照抄原文是证据要求。2026-11-30 v2.20.3
+             # 归并 CHANGELOG 6 个历史 Unreleased 段时暴露该需求（归档内含
+             # 「VERIFY-R4 → PROOFREAD-R4」等相位更名对照，被误判为活文档错误）。
+             '00_archive'}
 SKIP_FILES = {'CHANGELOG.md', 'SKILL_CHANGELOG.md'}
 IGNORE_MARK = 'phase-consistency:ignore'
 

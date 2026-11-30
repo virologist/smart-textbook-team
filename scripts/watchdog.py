@@ -223,9 +223,9 @@ def check_task(work_root: Path, task_id: str, timeout_s: int,
     # 由编排者显式调用 --kill 决定）
     action = ''
     if verdict == 'DEAD':
-        action = (f'按 harness §3「E2 超时 → 自动升级 E3」处置：'
-                  f'记录 outcome=TIMEOUT 并升级 E3；'
-                  f'若已重试 ≥3 次，按介入协议根因 C 拆步骤或 D 停机报用户')
+        action = ('按 harness §3「E2 超时 → 自动升级 E3」处置：'
+                  '记录 outcome=TIMEOUT 并升级 E3；'
+                  '若已重试 ≥3 次，按介入协议根因 C 拆步骤或 D 停机报用户')
 
     print(f'TASK_ID={task_id}')
     print(f'VERDICT={verdict}')

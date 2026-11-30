@@ -234,7 +234,6 @@ def test_5_3_broken_frontmatter_fails(tmp_path):
     t = delivered.read_text(encoding="utf-8")
     delivered.write_text(_re.sub(r"\A---\s*\n.*?\n---\s*\n", "", t, flags=_re.S),
                          encoding="utf-8")
-    spec = check_book.read_book_spec(tmp_path)
     issues = check_book.check_5_3_per_chapter(tmp_path, ["ch01"])
     assert any(i["severity"] == "FAIL" for i in issues), \
         f"删 frontmatter 未被 5.3 拦截：{issues}"
@@ -246,7 +245,6 @@ def test_5_4_wires_seventh_check(tmp_path):
     """第 7 项（术语依赖图）必须出现在 5.4 组装输出中：未声明 exports/imports
     的章要产生 WARN——若组装层漏调该项（M1 病灶），断言立即红。"""
     make_spec(tmp_path, [{"id": "ch01"}])
-    spec = check_book.read_book_spec(tmp_path)
     issues = check_book.check_5_4_cross_chapter(tmp_path, {"ch01": "# 第1章\n\n正文"})
     assert any(i["type"] == "术语依赖图" for i in issues), \
         "5.4 未触发第 7 项（术语依赖图）——组装层接线断裂（M1 病灶回归）"
@@ -255,7 +253,6 @@ def test_5_4_wires_seventh_check(tmp_path):
 def test_5_4_seventh_check_cycle_fails(tmp_path):
     """imports 成环 → 第 7 项升级 FAIL（组装层真实消费依赖闭包）。"""
     make_spec(tmp_path, [{"id": "ch01"}, {"id": "ch02"}])
-    spec = check_book.read_book_spec(tmp_path)
     d1 = tmp_path / "章节" / "ch01"
     d2 = tmp_path / "章节" / "ch02"
     d1.mkdir(parents=True, exist_ok=True)

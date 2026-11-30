@@ -143,7 +143,8 @@ def test_d7_catches_unknown_task_type_key(sandbox_pkg):
 # ── D8：计数类事实声明的 SSOT 一致（★P3.5 v2.20.2）──────────────────────
 
 def test_d8_catches_stale_ci_step_count(sandbox_pkg):
-    """D8 负向例（8a）：把「CI 门禁 30 步」改回「CI 23 步」必须被拦。
+    """D8 负向例（8a）：把真值步数改成「CI 23 步」必须被拦（不写死具体真值，
+    真值随 workflow 演进：v2.20.1 时 30 步，v2.20.3 加 pyflakes 门禁后 31 步）。
 
     ★负样本用的是**真实历史病灶形态**：`references/decision-lanes.md:46`
     的原话「CI 23 步全绿」（v2.11.0 引入，真值 30 步；★该处已于 v2.20.1
@@ -189,7 +190,7 @@ def test_d8_accepts_correct_counts(sandbox_pkg):
     """D8 正向例：与 SSOT 一致的计数声明**不得**被拦（防误伤）。"""
     p = sandbox_pkg / "references" / "decision-lanes.md"
     t = p.read_text(encoding="utf-8")
-    p.write_text(t + "\nCI 30 步全绿\n本地机械门禁 10 条全绿\n", encoding="utf-8")
+    p.write_text(t + "\nCI 31 步全绿\n本地机械门禁 10 条全绿\n", encoding="utf-8")
 
     failed, _items = _run_gate(sandbox_pkg)
     assert "D8" not in failed, "D8 误伤了与 SSOT 一致的正确声明"
@@ -375,8 +376,6 @@ def test_immune_files_are_skipped(sandbox_pkg):
     failed, _ = _run_gate(sandbox_pkg)
     assert "D1" in failed, "README 的计数漂移应被拦"
 
-    ch = sandbox_pkg / "skills" / "task-router" / "SKILL.md"
-    ct = ch.read_text(encoding="utf-8")
     # task-router/SKILL.md 是 SSOT 本体，不在免疫名单内；
     # 真正的免疫名单是 CHANGELOG.md / SKILL_CHANGELOG.md
     assert "CHANGELOG.md" in (PKG_ROOT / "scripts" / "check_doc_consistency.py").read_text(

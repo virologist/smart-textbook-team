@@ -72,9 +72,6 @@ def load_traces(work_root: Path) -> tuple[list[dict], int]:
     return out, bad
 
 
-_guard_applied = False
-
-
 def compute(traces: list[dict], work_root: Path | None = None,
             bad_lines: int = 0) -> dict:
     base = {
@@ -377,14 +374,10 @@ def _product_quality(work_root: Path) -> dict | None:
     _scripts_dir = str(Path(__file__).resolve().parent)
     if _scripts_dir not in sys.path:
         sys.path.insert(0, _scripts_dir)
-    # R-B4（2026-11-23）：main 内环境异常兜底（sys.path 就绪后才能 import _common）
-    global _guard_applied
-    try:
-        from _common import guard_cli as _g
-        if not _guard_applied:
-            _guard_applied = True
-    except Exception:
-        _g = None
+    # R4（2026-11-30）：原 `_guard_applied` / `_g` 三元组为死代码——`_guard_applied`
+    # 仅在此处自我赋值、`from _common import guard_cli as _g` 后 `_g` 从未被调用，
+    # 全仓零引用；且本文件不依赖 _common（`main` 内无 log() 等调用）⇒ 该「兜底」
+    # 无实际作用，删除以免误导。_common 可用性由各功能点自行判空。
     if importlib.util.find_spec("count_net_words") is None:
         return None
 
@@ -583,13 +576,13 @@ def render(m: dict) -> str:
     if pq:
         sr, lr, cr = pq['structure_rate'], pq['label_rate'], pq['citation_pass_rate']
         th = pq['thresholds']
-        lines.append(f'    ① 结构完整率   : '
+        lines.append('    ① 结构完整率   : '
                      + (f'{sr:.3f}  门槛 ≥{th["structure_rate"]:.2f}  '
                         f'{"✓ PASS" if sr >= th["structure_rate"] else "✗ FAIL"}' if sr is not None else 'N/A'))
-        lines.append(f'    ② 标签完整率   : '
+        lines.append('    ② 标签完整率   : '
                      + (f'{lr:.3f}  门槛 ≥{th["label_rate"]:.2f}  '
                         f'{"✓ PASS" if lr >= th["label_rate"] else "✗ FAIL"}' if lr is not None else 'N/A(无数值陈述)'))
-        lines.append(f'    ③ 引用核验通过 : '
+        lines.append('    ③ 引用核验通过 : '
                      + (f'{cr:.3f}  门槛 ≥{th["citation_pass_rate"]:.2f}  '
                         f'{"✓ PASS" if cr >= th["citation_pass_rate"] else "✗ FAIL"}' if cr is not None else 'N/A(无审查报告)'))
         for c in pq['chapters']:

@@ -528,8 +528,8 @@ def _conflict_analysis(pkg_root: Path, member: str, mc: dict,
         else:
             overlaps.append({
                 'path': pat,
-                'detail': f'本成员在该族内拥有部分路径（如 interventions.md）'
-                          f'，整族禁写留了自有例外口——非矛盾，仅提示',
+                'detail': '本成员在该族内拥有部分路径（如 interventions.md）'
+                          '，整族禁写留了自有例外口——非矛盾，仅提示',
                 'evidence': 'L1_OVERLAP',
             })
     return conflicts, overlaps

@@ -190,7 +190,7 @@ def _record_locked(work_root: Path, correlation_id: str, outcome: str) -> int:
     print(f'WINDOW_SIZE={len(win)}  E3_COUNT={e3_count}  THRESHOLD={E3_THRESHOLD}')
     print(f'STATE={state}')
     if triggered:
-        print(f'CIRCUIT_OPEN=1')
+        print('CIRCUIT_OPEN=1')
         print(f'[熔断触发] {correlation_id} 最近 {len(win)} 次任务中 E3 出现 {e3_count} 次'
               f'（≥{E3_THRESHOLD}）——按 harness §4：停止一切成员调度，保存现场，'
               f'通知用户处置；处置后进入 HALF_OPEN 放 1 个探测任务', file=sys.stderr)
@@ -224,8 +224,8 @@ def _probe_locked(work_root: Path, correlation_id: str) -> int:
     e3_count = sum(1 for w in win if w.get('e3'))
     _save_state(work_root, data, correlation_id, 'HALF_OPEN', e3_count)
     print(f'CORRELATION_ID={correlation_id}')
-    print(f'STATE=HALF_OPEN')
-    print(f'[半开] 用户已处置 ⇒ 放行 1 个探测任务（探测成功回 CLOSED，失败回 OPEN）')
+    print('STATE=HALF_OPEN')
+    print('[半开] 用户已处置 ⇒ 放行 1 个探测任务（探测成功回 CLOSED，失败回 OPEN）')
     return 2
 
 

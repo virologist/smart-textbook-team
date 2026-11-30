@@ -172,8 +172,8 @@ def main() -> int:
     # 此时 TECH_DEBT=0 是「没跑算通过」的假绿。与 check_phase_consistency
     # 「扫到 0 处拒绝判 PASS」口径对齐：显式报错 exit 2。
     if checked == 0:
-        print(f"[ERROR] 扫描声明 0 条——判据可能已失效（检查 SCAN_GLOBS/正则），"
-              f"拒绝以 TECH_DEBT=0 判 PASS", file=sys.stderr)
+        print("[ERROR] 扫描声明 0 条——判据可能已失效（检查 SCAN_GLOBS/正则），"
+              "拒绝以 TECH_DEBT=0 判 PASS", file=sys.stderr)
         return 2
 
     print("=" * 62)

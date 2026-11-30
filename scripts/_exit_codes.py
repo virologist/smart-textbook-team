@@ -17,6 +17,12 @@ cmd_gate 的 `return 2` 仅用于「本 CLI 自身的参数错误」，不参与
 本模块因此定位为**约定 SSOT + 自文档**：新脚本应 import 这些常量，
 已有脚本保持现状（强行全仓替换会改变各脚本既有契约，属高风险行为变更）。
 统一为单一命名常量是渐进收敛方向，不强制回溯。
+
+补录（R4，2026-11-30）：原仅定义 0–3，但全仓实际还在用——
+  · 4：外部工具失败（pandoc / npx 等）—— build_manuscript.py、build_book.py
+  · 5：波次状态落盘失败 —— scheduler.py
+两者此前只在各自脚本内以字面量 + 注释表达，本模块未收录 ⇒ 自称「SSOT」却
+覆盖不全。现补入下方常量，使 0–5 全覆盖（各脚本仍用字面量，常量供新代码 import）。
 """
 from __future__ import annotations
 
@@ -24,5 +30,14 @@ EXIT_OK = 0            # 成功（含带降级告警的成功）
 EXIT_CHECK_FAIL = 1    # 检查/门禁发现问题（含严格模式下的 WARN）
 EXIT_INPUT_ERROR = 2   # 输入/用法/参数错误
 EXIT_PREREQUISITE = 3  # 前置条件不满足（缺失 core / 基线损坏 / 需恢复）
+EXIT_EXTERNAL_TOOL = 4  # 外部工具失败（pandoc / npx 等）——build_manuscript / build_book
+EXIT_STATE_WRITE = 5    # 波次状态落盘失败——scheduler
 
-__all__ = ["EXIT_OK", "EXIT_CHECK_FAIL", "EXIT_INPUT_ERROR", "EXIT_PREREQUISITE"]
+__all__ = [
+    "EXIT_OK",
+    "EXIT_CHECK_FAIL",
+    "EXIT_INPUT_ERROR",
+    "EXIT_PREREQUISITE",
+    "EXIT_EXTERNAL_TOOL",
+    "EXIT_STATE_WRITE",
+]

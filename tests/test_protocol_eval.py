@@ -387,12 +387,3 @@ class TestGateWiring:
                            capture_output=True, text=True, timeout=180,
                            cwd=str(PKG_ROOT))
         assert r.returncode == 0, f'内置评测集应达标，实为 {r.returncode}\n{r.stdout[-500:]}'
-
-
-if __name__ == '__main__':
-    sys.exit(pytest_main() if False else 0)
-
-
-def pytest_main() -> int:
-    import pytest
-    return pytest.main([__file__, '-v'])

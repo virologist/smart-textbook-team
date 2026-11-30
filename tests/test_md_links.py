@@ -9,7 +9,6 @@ test_md_links.py — check_md_links.py 链接有效性门禁的正反例（v2.18
 
 用法：python3 -m pytest tests/test_md_links.py -q --basetemp=/private/tmp/...
 """
-import shutil
 import sys
 from pathlib import Path
 
