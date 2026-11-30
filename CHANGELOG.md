@@ -3,6 +3,35 @@
 All notable changes to **smart-textbook-team** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.20.5] — 2026-11-30 ★T4 并发加固：tmp 名带线程 id + e3-state.json 专属锁（堵借锁漏洞）
+
+> 审计报告 `04-test/全库代码审计报告-2026-11-29.md` 的 T4 项（潜在加固项）。原定级
+> 「非活跃缺陷」（调用点全在锁内），按管家节点裁决做防御性加固，并连带堵掉试跑时
+> 发现的跨文件借锁隐式契约。
+
+### Fixed
+- **`progress._atomic_write` tmp 名补线程 id**：`.tmp<pid>` → `.tmp<pid>.<线程id>`。
+  病史：只含 pid 时，同进程多线程并发写同一目标会撞同一个 tmp 名（一个线程
+  `os.replace` 掉 tmp 后，另一个再 replace 就抛 `OSError: [Errno 5] No such file
+  or directory`，实测 8 线程×15 轮裸写 7 例）。pid 保留 ⇒ 跨进程场景仍安全。
+- **`e3_window._save_state` 补 `e3-state.json` 同文件专属锁**：此前写 e3-state.json
+  却依赖外层锁 e3-window.json（跨文件借锁的隐式契约）——当前只有 record/probe 一条
+  写路径故安全，但将来新增独立写入口极易漏锁。现锁序固定（window → state），全仓
+  无反向获取路径 ⇒ 无死锁风险；flock 同进程不同 fd 间互斥已由 A5 用例实测背书。
+
+### Added
+- `test_concurrency_regression` 新增 3 例（共 25 → 28）：
+  - **A8** 裸并发 `_atomic_write`（绕锁 8 线程×20 轮）零异常、零残留 tmp，含形态断言
+    （源码必须含 `threading.get_ident()`）防回退；
+  - **A9** `_save_state` 必须自带 `_file_lock(_state_path(...))` 结构契约；
+  - **A9b** 并发 record 不同 cid ⇒ e3-state.json 全部条目在、状态均 CLOSED（行为级）。
+- 负控制自证：tmp 名回退 → A8 立；state 锁移除 → A9 立（两条均实测立红后生产代码
+  逐字节还原）。A6 docstring 同步（「生产路径不可达」的表述已成历史）。
+
+### Verified
+- 本地 `run_all.py` 全绿（10 机械门禁 + 静态契约 + pytest **533 passed / 3 skipped**，
+  collected 536）；pyflakes `scripts/ tests/` 零告警。
+
 ## [2.20.4] — 2026-11-30 ★F3 读端三态契约：堵住「读不出来 = 空文件 = 绿灯」这条假绿通道 + 死函数清理（D1/D2）
 
 > 审计报告 `04-test/全库代码审计报告-2026-11-29.md` 的 F3 项。四个门禁脚本各自手抄的

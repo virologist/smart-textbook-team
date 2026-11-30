@@ -703,12 +703,13 @@ class TestE3WindowConcurrency:
     def test_A6_threaded_same_cid_negative_control_breaks_lock(self, scratch):
         """A6（负控制·线程·同 cid）：副本去锁 ⇒ 线程并发必须丢记录。
 
-        ⚠ 线程维度的负控制会额外暴露一个**潜在**缺陷：`progress.py:187` 的
-          `_atomic_write` 临时文件名只含 `os.getpid()`、**不含线程 id** ⇒
+        ⚠ 历史遗留说明（T4，2026-11-30 已加固）：`progress.py` 的
+          `_atomic_write` 临时文件名曾只含 `os.getpid()`、不含线程 id ⇒
           同进程多线程并发写同一目标时撞同一个 tmp 名（实测抛
-          `OSError: [Errno 5]`）。该缺陷**生产路径不可达**（`_atomic_write` 的
-          5 个调用点全部在 `_file_lock` 内、锁内单线程），故本用例只断言
-          「窗口记录没保住」这个不变量，不绑定具体异常形态。
+          `OSError: [Errno 5]`）。当时定级「生产路径不可达」（调用点全在
+          `_file_lock` 内），本用例只断言「窗口记录没保住」不绑定异常形态。
+          现已补线程 id（`.tmp<pid>.<tid>`），即使裸并发也不再互撞——
+          见 test_A8 负向回归。
         """
         sandbox = _sandbox_scripts(scratch)
         try:
@@ -745,6 +746,132 @@ class TestE3WindowConcurrency:
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
         assert target.read_bytes() == before, '负控制污染了生产代码 scripts/e3_window.py！'
+
+
+class TestAtomicWriteTmpName:
+    """A8：_atomic_write 临时文件名必须含线程 id（T4 负向回归，2026-11-30）。"""
+
+    def test_A8_raw_concurrent_atomic_write_never_collides(self, scratch):
+        """A8（T4 加固回归）：绕过锁、同进程多线程裸写同一路径 ⇒ 零异常零残留。
+
+        病史（试跑实证，2026-11-30）：tmp 名曾只含 pid —— 子线程 ident 与
+        主线程不同但算出的 tmp 名完全相同 ⇒ 8 线程×15 轮裸写同一文件实测
+        7 例 `OSError: [Errno 5] No such file or directory`（一个线程 replace
+        掉 tmp 后，另一个再 replace 就找不到文件）。
+        修复：tmp 名带 `.<pid>.<线程id>`。本用例锁定该契约：
+          · 断言 1：生产源码的 tmp 表达式必须含 get_ident（防回退的形态检查）
+          · 断言 2：8 线程裸写同一目标 ⇒ 零异常（行为检查，确定性——不再
+            依赖调度时序，撞名机制本身已被消除）
+          · 断言 3：零残留 tmp（每个线程的 tmp 都被自己的 replace 清走）
+        """
+        # 断言 1：形态检查——源码 tmp 表达式必须含线程 id
+        src = (SCRIPTS / 'progress.py').read_text(encoding='utf-8')
+        assert 'threading.get_ident()' in src, (
+            'progress.py 的 _atomic_write tmp 名不再含线程 id（T4 契约被回退）')
+
+        # 断言 2/3：行为检查——裸并发（无锁）写同一路径
+        target = scratch / '裸写目标.json'
+        target.write_text('{}', encoding='utf-8')
+        import progress as progress_mod
+        n, rounds = 8, 20
+        barrier = threading.Barrier(n)
+        errors: list[str] = []
+        lock = threading.Lock()
+
+        def worker(i: int) -> None:
+            try:
+                barrier.wait(timeout=BARRIER_TIMEOUT)
+                for _ in range(rounds):
+                    # 大 payload（约 5KB）放大写窗口，内容保持合法 JSON
+                    progress_mod._atomic_write(
+                        target, json.dumps({'w': i, 'pad': 'x' * 5000}))
+            except BaseException as exc:                    # noqa: BLE001
+                with lock:
+                    errors.append(f'{type(exc).__name__}: {exc}')
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=BARRIER_TIMEOUT + 30)
+
+        leftovers = list(scratch.glob('裸写目标.json.tmp*'))
+        assert not errors, (
+            f'裸并发 _atomic_write 抛异常（tmp 名撞车，T4 加固失效）: '
+            f'{errors[:4]}（共 {len(errors)} 例）')
+        assert not leftovers, (
+            f'裸并发后残留 {len(leftovers)} 个 tmp 文件（清理契约被破坏）: '
+            f'{[p.name for p in leftovers[:4]]}')
+        data = json.loads(target.read_text(encoding='utf-8'))
+        assert isinstance(data.get('w'), int), '最终内容不是合法 JSON（写被撕裂）'
+
+
+class TestE3StateOwnLock:
+    """A9：e3-state.json 写路径必须有同文件专属锁（T4 连带加固回归，2026-11-30）。
+
+    病史：`_save_state` 写 e3-state.json，但外层锁锁的是 e3-window.json ——
+    借锁保护的隐式契约。当前只有 record/probe 一条写路径故安全；若将来新增
+    独立写入口（不持 window 锁），并发读-改-写将静默丢状态条目。
+    本组用例锁定「专属锁存在」这一结构契约，防止将来重构时静默退回借锁形态。
+    """
+
+    def test_A9_save_state_wraps_own_file_lock(self, scratch):
+        """A9：_save_state 源码必须自带 _file_lock(_state_path(...)) 包裹。
+
+        结构契约检查（形态级，非行为级）：修复前 _save_state 的函数体直接
+        _load_state → _atomic_write，无任何 with _file_lock；修复后首行是
+        with _file_lock(_state_path(work_root))。若将来重构改变了包裹形态
+        （例如改用装饰器），本用例会红并提示同步更新。
+        """
+        src = (SCRIPTS / 'e3_window.py').read_text(encoding='utf-8')
+        # 定位 _save_state 函数体（从 def 行到下一个顶层 def）
+        m = __import__('re').search(
+            r'^def _save_state\(.*?(?=^def )', src, __import__('re').S | __import__('re').M)
+        assert m, 'e3_window.py 中找不到 _save_state 定义（签名变了？）'
+        body = m.group(0)
+        assert 'with _file_lock(_state_path(work_root)):' in body, (
+            '_save_state 不再持有 e3-state.json 专属锁（借锁漏洞回归）——'
+            '若为有意重构，请同步更新本用例与 T4 记录')
+
+    def test_A9b_threaded_state_writes_keep_all_correlations(self, scratch):
+        """A9b（行为级）：并发 record 不同 cid ⇒ e3-state.json 全部条目在。
+
+        正例不变量：N_THREADS 个线程各自 record 一个独立 cid（每个只记 1 条
+        非 E3），最终 e3-state.json 应含全部 cid、状态均 CLOSED。借锁形态下
+        该不变量其实也成立（window 锁已串行化全部写），故本用例的价值是
+        **锁定行为**：将来若有人把 window 锁改细粒度（如按 cid 分锁），
+        state 文件的完整性由专属锁独立保证，而非侥幸依赖外层锁粒度。
+        """
+        root = _e3_work_root(scratch, name='wr_state_own')
+        barrier = threading.Barrier(N_THREADS)
+        errors: list[str] = []
+        lock = threading.Lock()
+
+        def worker(i: int) -> None:
+            try:
+                barrier.wait(timeout=BARRIER_TIMEOUT)
+                rc = e3_window.record(root, f'cid{i:02d}', 'DONE')
+                if rc != 0:
+                    with lock:
+                        errors.append(f'cid{i:02d} rc={rc}')
+            except BaseException as exc:                # noqa: BLE001
+                with lock:
+                    errors.append(f'{type(exc).__name__}: {exc}')
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(N_THREADS)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=BARRIER_TIMEOUT + 30)
+        assert not errors, f'并发 record 抛异常或返回非零: {errors}'
+
+        st = json.loads((root / '运行态' / 'e3-state.json').read_text(encoding='utf-8'))
+        missing = [f'cid{i:02d}' for i in range(N_THREADS) if f'cid{i:02d}' not in st]
+        assert not missing, (
+            f'e3-state.json 丢失 {len(missing)} 个条目（并发读-改-写覆盖）: '
+            f'{missing[:6]}')
+        bad = [k for k, v in st.items() if v.get('state') != 'CLOSED']
+        assert not bad, f'非 CLOSED 状态条目（单条 DONE 不应触发熔断）: {bad}'
 
 
 def _broken_e3(sandbox: Path):

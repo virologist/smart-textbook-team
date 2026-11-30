@@ -235,12 +235,24 @@ def _state_path(work_root: Path) -> Path:
 
 def _save_state(work_root: Path, data: dict, corr: str, state: str,
                 e3_count: int) -> None:
-    st = _load_state(work_root)
-    st[corr] = {'state': state, 'e3_count': e3_count,
-                'window': data.get(corr, [])}
-    p = _state_path(work_root)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_write(p, json.dumps(st, ensure_ascii=False, indent=2) + '\n')
+    """写 e3-state.json（读-改-写 + 原子替换）。
+
+    T4 连带加固（2026-11-30）：本文件此前**借锁**保护——调用方锁的是
+    e3-window.json，而这里写的是 e3-state.json，是两个不同文件、两把不同
+    锁。当前只有 record/probe 这一条写路径（已持 window 锁）故安全；但
+    「借锁」是隐式契约，将来新增独立写 e3-state.json 的入口时极易漏锁。
+    现补**同文件专属锁**：调用方已持 window 锁 ⇒ 此处再拿 state 锁是
+    **固定顺序嵌套**（window → state），全仓无反向获取路径 ⇒ 无死锁风险；
+    fcntl.flock 在同进程不同 fd 间同样互斥（A5 用例已实测），跨线程安全。
+    独立调用本函数的（未来）入口由本锁直接保护，不再依赖调用方借锁。
+    """
+    with _file_lock(_state_path(work_root)):
+        st = _load_state(work_root)
+        st[corr] = {'state': state, 'e3_count': e3_count,
+                    'window': data.get(corr, [])}
+        p = _state_path(work_root)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write(p, json.dumps(st, ensure_ascii=False, indent=2) + '\n')
 
 
 def _load_state(work_root: Path) -> dict:

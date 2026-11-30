@@ -36,6 +36,7 @@ import argparse
 import os
 import re
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -183,8 +184,16 @@ def _file_lock(path: Path):
 
 
 def _atomic_write(path: Path, text: str) -> None:
-    """原子替换写（同目录临时文件 + os.replace）。避免写到一半被读到半行。"""
-    tmp = path.with_name(path.name + f'.tmp{os.getpid()}')
+    """原子替换写（同目录临时文件 + os.replace）。避免写到一半被读到半行。
+
+    T4（2026-11-30 加固）：tmp 名同时带 pid 与线程 id。
+    病史：只带 pid 时，同进程内不同线程写同一目标会撞同一个 tmp 名 ——
+    一个线程 replace 掉 tmp 后，另一个线程再 replace 就抛
+    `OSError: [Errno 5] No such file or directory`。
+    生产调用点目前全在 `_file_lock` 内（锁内单线程），故此缺陷原为**潜在**；
+    补线程 id 后即使将来有裸并发调用方也不会互撞，且 pid 保留 ⇒ 跨进程仍安全。
+    """
+    tmp = path.with_name(path.name + f'.tmp{os.getpid()}.{threading.get_ident()}')
     tmp.write_text(text, encoding='utf-8')
     os.replace(str(tmp), str(path))
 
