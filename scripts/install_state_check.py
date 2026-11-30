@@ -496,10 +496,6 @@ def render(report: dict, changed_only: bool) -> str:
     return '\n'.join(lines)
 
 
-def snapshot_path(report: dict, plugins_root: Path) -> Path:
-    return plugins_root / 'install-state.json'
-
-
 def save_snapshot(report: dict, path: Path) -> None:
     """存基线快照（供 --changed-only 对比）。"""
     snap = {

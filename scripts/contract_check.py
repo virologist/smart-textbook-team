@@ -867,29 +867,6 @@ def _norm_path(p: str, chapter: str) -> str:
     return p.strip('/')
 
 
-def _scan_glob(work_root: Path, pattern: str) -> list[dict]:
-    """按 glob 模式扫描 work_root 下的实际文件（用于 must_not_write 的通配模式）。"""
-    hits: list[dict] = []
-    if '**' not in pattern and '*' not in pattern:
-        return hits
-    # 目录级通配：从 pattern 推断根目录
-    root_rel = pattern.split('*')[0].rstrip('/')
-    base = work_root / root_rel if root_rel else work_root
-    if not base.is_dir():
-        return hits
-    tail = pattern[len(root_rel):].lstrip('/')
-    for f in base.rglob('*'):
-        if not f.is_file():
-            continue
-        try:
-            rel = str(f.relative_to(work_root))
-        except ValueError:
-            continue
-        if _match_glob(rel, pattern) or fnmatch.fnmatch(rel, tail):
-            hits.append({'path': rel, 'reason': 'FILE_EXISTS'})
-    return hits
-
-
 def render(r: dict) -> str:
     lines = []
     v = r.get('verdict')

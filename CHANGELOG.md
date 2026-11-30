@@ -3,7 +3,7 @@
 All notable changes to **smart-textbook-team** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.20.4] — 2026-11-30 ★F3 读端三态契约：堵住「读不出来 = 空文件 = 绿灯」这条假绿通道
+## [2.20.4] — 2026-11-30 ★F3 读端三态契约：堵住「读不出来 = 空文件 = 绿灯」这条假绿通道 + 死函数清理（D1/D2）
 
 > 审计报告 `04-test/全库代码审计报告-2026-11-29.md` 的 F3 项。四个门禁脚本各自手抄的
 > `_read()` 把**读取失败**与**文件不存在**一起压成空串；空串在下游等价于「该文件没有任何
@@ -38,6 +38,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   本地 SSOT 缺失时 D8 必须 FAIL。
 - `tests/test_check_redlane_registry.py` 增 1 例：核心声明文件非法编码 ⇒ exit 2 且不出现 `[PASS]`。
 - README 增「门禁脚本读端契约」节，显式登记 `_read(p) -> str | None` 签名与三态语义。
+
+### Removed
+- **D1 `install_state_check.py` `snapshot_path()`**：零调用死函数，且**与真实行为矛盾**——
+  实现硬编码 `return plugins_root / 'install-state.json'`，入参 `report` 完全未使用；而 CLI 实际
+  走 `--snapshot <用户传入路径>`（docstring 示例为 `运行态/install-state.json`，与前者是**不同位置**）。
+  该函数无 B9「公共 API 保留」裁决（与 D3 的 3 个保留函数明确区分）⇒ 留存只会诱导误用指错路径，删除。
+- **D2 `contract_check.py` `_scan_glob()`**：零调用死函数，是路径归一化重构后的孤儿——现判定逻辑
+  改为对 `produces` / `present` 列表直接 `fnmatch` 匹配，不再需要「扫盘找实际文件」这条独立通道。
+  同样无 B9 注释。删除后 `fnmatch` 仍有 14 处使用点，`_match_glob` / `_norm_path` 均有真实调用
+  （`contract_check.py:817/819/888`），无悬空 import。
+- **包外消费者核验依据**：全仓全类型 `grep` 仅命中定义处；两脚本为 `scripts/` 下独立 CLI，
+  包内无 `pyproject.toml` / `setup.py` / `entry_points` / `console_scripts` 暴露 ⇒ 不存在以 import
+  形式消费这两个符号的包外路径。
 
 ## [2.20.3] — 2026-11-30 ★全库审计闭环 + 代码级静态检查门禁 + CHANGELOG 版本史归并
 
