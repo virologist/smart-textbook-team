@@ -453,3 +453,73 @@ class TestWaveMetrics:
         assert m['parallel_gain'] is None
         assert m['wave_metrics']['waves'] == []
         assert '数据不足' in m['wave_metrics']['note']
+
+
+# ── sections 模式 design 缺失 fail-closed（N2 审计修复 2026-12-01）─────────
+
+class TestN2SectionsModeFailClosed:
+    """N2-C1：contract_check --mode sections 在 chapter_design.md 缺失/坏表
+    时必须 exit 4「判据没跑」，绝不静默 targets=[] → PASS。
+
+    病史（沙箱实证）：修复前 `_section_numbers` 静默吞 ImportError/解析失败
+    返回 [] ⇒ 「应产出零项」被判 PASS（rc=0「可推进」）。chapter_design.md
+    是 didactic-architect 的契约产物——writer 验收时它缺失说明上游断裂，
+    门禁反而绿灯（与 v2.20.4 D8 8b 同款根病：SSOT 不可用 → 静默跳过）。
+    """
+
+    def test_sections_mode_design_missing_is_exit4(self, tmp_path):
+        import subprocess as sp
+        import sys
+        from pathlib import Path
+        (tmp_path / "运行态").mkdir(parents=True)
+        r = sp.run([sys.executable,
+                    str(Path(__file__).resolve().parent.parent
+                        / "scripts" / "contract_check.py"),
+                    "--work-root", str(tmp_path), "--chapter", "ch01",
+                    "--member", "subject-writer", "--mode", "sections",
+                    "--json"], capture_output=True, text=True)
+        assert r.returncode == 4, (
+            f"design 缺失未 exit 4（rc={r.returncode}）: {r.stderr[-160:]}")
+        assert "chapter_design.md" in r.stderr, "报错未指出缺失的 SSOT 文件"
+
+    def test_sections_mode_design_present_zero_delivery_is_missing(self, tmp_path):
+        """对照组：design 在 + 零交付 ⇒ MISSING rc=2（不是 PASS）。"""
+        import subprocess as sp
+        import sys
+        from pathlib import Path
+        (tmp_path / "运行态").mkdir(parents=True)
+        d = tmp_path / "章节" / "ch01"
+        d.mkdir(parents=True)
+        (d / "chapter_design.md").write_text(
+            "# ch01 设计\n## C. 节序\n"
+            "| 节号 | 标题 |\n|---|---|\n| 1.1 | 测试 |\n", encoding="utf-8")
+        r = sp.run([sys.executable,
+                    str(Path(__file__).resolve().parent.parent
+                        / "scripts" / "contract_check.py"),
+                    "--work-root", str(tmp_path), "--chapter", "ch01",
+                    "--member", "subject-writer", "--mode", "sections",
+                    "--json"], capture_output=True, text=True)
+        assert r.returncode == 2, f"零交付未 MISSING（rc={r.returncode}）"
+        assert '"verdict": "MISSING"' in r.stdout
+
+    def test_sections_mode_design_present_delivered_is_pass(self, tmp_path):
+        """正向对照：design 在 + 节已交付 ⇒ PASS rc=0（修复未误伤正常链路）。"""
+        import subprocess as sp
+        import sys
+        from pathlib import Path
+        (tmp_path / "运行态").mkdir(parents=True)
+        d = tmp_path / "章节" / "ch01"
+        (d / "sections").mkdir(parents=True)
+        (d / "chapter_design.md").write_text(
+            "# ch01 设计\n## C. 节序\n"
+            "| 节号 | 标题 |\n|---|---|\n| 1.1 | 测试 |\n", encoding="utf-8")
+        (d / "sections" / "1.1.md").write_text("# 1.1 测试\n" + "字" * 500,
+                                                encoding="utf-8")
+        r = sp.run([sys.executable,
+                    str(Path(__file__).resolve().parent.parent
+                        / "scripts" / "contract_check.py"),
+                    "--work-root", str(tmp_path), "--chapter", "ch01",
+                    "--member", "subject-writer", "--mode", "sections",
+                    "--json"], capture_output=True, text=True)
+        assert r.returncode == 0, f"正常链路被误伤: {r.stdout[-160:]}"
+        assert '"verdict": "PASS"' in r.stdout

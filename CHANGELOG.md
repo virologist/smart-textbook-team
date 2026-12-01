@@ -3,6 +3,37 @@
 All notable changes to **smart-textbook-team** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.20.6] — 2026-12-01 ★N2 补跑闭环：溯源表多命中歧义 + sections 模式 design 缺失假绿（两条真缺陷）
+
+> 审计报告 N2 项补跑（v2.20.3 首轮四成员分线因 429 中断）：`check_manuscript.py` 与
+> `contract_check.py` 的逐判据审计，主理人独立完成（范式同首轮：机械核对 + 沙箱负控制实证）。
+> 结论：**2 条真缺陷已修 + 3 条低危观察项登记**（详见 `04-test/全库代码审计报告-2026-11-29.md` N2 节）。
+
+### Fixed
+- **C2 `check_manuscript.check_provenance` 溯源表多命中歧义**：`glob` 结果无排序、
+  无多命中防护，静默取 `hits[0]`。`Path.glob` 返回顺序 = APFS 目录项哈希序 ⇒
+  交付/ 下新旧两份溯源表并存时，判据基于哪份完全由目录项顺序决定——同一工作区
+  两次运行结论可翻转；端到端复现好稿遇旧版排前 → `--strict rc=1` 假红。
+  现多命中 → `exit 2` 报重名清单（与 `find_delivery` 同款 fail-closed 纪律）。
+- **C1 `contract_check --mode sections` 在 chapter_design.md 缺失时假绿**：
+  `_section_numbers` 静默吞 ImportError/解析失败返回 `[]` ⇒ targets=[] ⇒
+  「应产出零项」被判 PASS rc=0。chapter_design.md 是上游 architect 契约产物，
+  writer 验收时缺失 = 上游断裂，门禁必须 exit 4「判据没跑」而非绿灯
+  （与 v2.20.4 D8 8b 同款根病：SSOT 不可用 → 静默跳过）。
+
+### Added
+- `test_check_book.py` +1：溯源表重名 → rc=2（真实 assemble 链路注入重名表）。
+- `test_wave_state.py` +3（`TestN2SectionsModeFailClosed`）：design 缺失→exit 4 /
+  在+零交付→MISSING / 在+已交付→PASS（防误伤正向对照）。
+
+### Verified
+- 本地 `run_all.py` 全绿（10 机械门禁 + 静态契约 + pytest **537 passed / 3 skipped**，
+  collected 540）；pyflakes 零告警；新用例 3/3 连跑绿。
+- N2 观察项（低危登记不修）：`_embedded_writers` 的 `errors='ignore'`（语义合理降级，
+  无假绿通道）；`check_manuscript` 裸 `read_text`（有 `is_file()` 守卫 + OSError
+  traceback 退出 fail-closed）；`check_r5_score` rubric 导入失败降级（4.14b/c/d
+  独立重算仍在）。将来统一接 `_common.read_text` 时一并收口。
+
 ## [2.20.5] — 2026-11-30 ★T4 并发加固：tmp 名带线程 id + e3-state.json 专属锁（堵借锁漏洞）
 
 > 审计报告 `04-test/全库代码审计报告-2026-11-29.md` 的 T4 项（潜在加固项）。原定级

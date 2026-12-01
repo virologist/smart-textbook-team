@@ -795,8 +795,21 @@ def check_provenance(text: str, work_root: Path, chapter: str, md_path: Path, r:
     n_shi = len(re.findall(r"\[实[·\]]", text))
     ids_in_text = set(re.findall(r"(PMID[:：]?\s*\d{5,9}|10\.\d{4,5}/\S+)", text))
     # 交付目录下的溯源表（文件名含「溯源」且含章号）
+    # N2（2026-12-01 审计修复）：多命中 = 歧义，必须 fail-closed 而非静默取第一个。
+    # 病史（沙箱四轮实证）：Path.glob 返回顺序 = APFS 目录项哈希序（非字母序、
+    # 非创建序稳定），交付/ 里同时存在新旧两份溯源表（如 ch01_溯源.md 与
+    # ch01_溯源_v2.md）时，判据基于哪份完全由目录项顺序决定 ⇒ 同一工作区
+    # 两次运行结论可翻转；实测好稿（正文 PMID 在新版表中）遇旧版排前 →
+    # --strict rc=1 假红。修复纪律与 find_delivery 2026-10-30 完全同款：
+    # 多命中报错让用户清理重名，绝不静默取第一个。
     hits = [p for p in (work_root / "交付").glob(f"*{chapter}*溯源*.md")] \
         if (work_root / "交付").is_dir() else []
+    if len(hits) > 1:
+        print(f"[ERROR] 交付目录下 *{chapter}*溯源*.md 命中 {len(hits)} 个："
+              f"{[h.name for h in hits]}；判据基于哪份会随目录项顺序翻转"
+              f"（同一批文件两次运行结论不同）——请清理旧版溯源表后重跑",
+              file=sys.stderr)
+        sys.exit(2)
     if n_shi == 0:
         r.add("4.12", "溯源表校验（正文无 [实] 条目，N/A）", True)
         return

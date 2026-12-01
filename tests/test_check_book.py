@@ -329,3 +329,40 @@ def test_5_5_all_green_passes(tmp_path):
     _make_docx(tmp_path / "交付" / "测试教材.docx", media_count=1)
     issues = check_book.check_5_5_deliverable(tmp_path, spec, chapters)
     assert issues == [], f"全要素齐应零 issue，实得 {issues}"
+
+
+# ── 5.3+ 溯源表多命中 fail-closed（N2 审计修复 2026-12-01）─────────────────
+
+def test_5_3_prov_table_duplicate_fails_closed(tmp_path):
+    """N2-C2：交付/ 下两份溯源表并存 → check_manuscript 必须 rc=2（歧义）。
+
+    病史（沙箱四轮实证）：修复前 `check_provenance` 用 `glob` 结果的
+    `hits[0]` 静默取第一份——而 `Path.glob` 返回顺序 = APFS 目录项哈希序
+    （非字母序、非稳定创建序）⇒ 同一工作区两次运行结论可翻转；实测好稿
+    （正文 PMID 在新版表）遇旧版排前 → --strict rc=1 假红。
+    修复纪律与 find_delivery（2026-10-30）完全同款：多命中 = 歧义 → exit 2。
+    """
+    make_spec(tmp_path, [{"id": "ch01"}], total=60)
+    _make_ch_fixture(tmp_path, net=60)
+    r = subprocess.run([sys.executable,
+                        str(Path(__file__).resolve().parent.parent / "scripts"
+                              / "build_manuscript.py"),
+                        "--work-root", str(tmp_path), "--chapter", "ch01",
+                        "--assemble"], capture_output=True, text=True)
+    assert r.returncode == 0, f"assemble 失败：{(r.stderr or r.stdout)[-200:]}"
+    # 交付/ 里已有 assemble 自动生成的溯源表 → 再放一份同章号重名旧版
+    hits = list((tmp_path / "交付").glob("*溯源*.md"))
+    assert len(hits) == 1, f"前置异常：assemble 应恰好生成 1 份溯源表，实得 {len(hits)}"
+    (tmp_path / "交付" / "ch01_旧版_溯源表.md").write_text(
+        "| 序 | 位置 | 陈述要点 | 标识符/来源 | 核验状态 |\n"
+        "|--|--|--|--|--|\n| 1 | §1.1 | 陈旧行 | PMID:11111111 | 已核验 |\n",
+        encoding="utf-8")
+    r = subprocess.run(
+        [sys.executable,
+         str(Path(__file__).resolve().parent.parent / "scripts"
+             / "check_manuscript.py"),
+         "--work-root", str(tmp_path), "--chapter", "ch01"],
+        capture_output=True, text=True)
+    assert r.returncode == 2, (
+        f"两份溯源表并存未 fail-closed（rc={r.returncode}）: {r.stderr[-200:]}")
+    assert "命中 2 个" in r.stderr, f"报错未列出重名清单: {r.stderr[-200:]}"

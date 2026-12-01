@@ -773,16 +773,24 @@ def check_contract(work_root: Path, pkg_root: Path, member: str,
 
 
 def _section_numbers(work_root: Path, chapter: str) -> list[str]:
-    """从 chapter_design §C 解析节序（复用 assemble_sections.parse_design_order）。"""
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    try:
-        from assemble_sections import parse_design_order  # type: ignore
-        design = work_root / '章节' / chapter / 'chapter_design.md'
-        if design.is_file():
-            return parse_design_order(design)
-    except Exception:
-        pass
-    return []
+    """从 chapter_design §C 解析节序（复用 assemble_sections.parse_design_order）。
+
+    N2（2026-12-01 审计修复）：解析失败/文件缺失不再静默返回 []。
+    病史（沙箱实证）：本函数静默吞掉 ImportError/解析失败 ⇒ sections 模式
+    targets=[] ⇒ 「应产出零项」被判 PASS（rc=0「可推进」）——chapter_design.md
+    是 didactic-architect 的契约产物，writer 验收时它缺失说明上游断裂，
+    门禁反而绿灯（与 v2.20.4 修的 D8 8b 同款根病：SSOT 不可用 → 静默跳过）。
+    修复：直接 parse_design_order（design 缺失时它抛 OSError 的调用方是
+    scheduler；此处 design.is_file() 已挡住缺失分支，解析失败抛异常原样
+    上抛 → main 捕获 → exit 4「判据没跑」，绝不绿灯）。
+    """
+    from assemble_sections import parse_design_order  # type: ignore  # noqa: E402 — scripts 同目录
+    design = work_root / '章节' / chapter / 'chapter_design.md'
+    if not design.is_file():
+        raise FileNotFoundError(
+            f'sections 模式须读 {design}（didactic-architect 契约产物）'
+            f'解析节序——文件不存在，核对无法进行（上游断裂，非 writer 缺交付）')
+    return parse_design_order(design)
 
 
 # 已知成员 ID（用于从归属表「归属者」列里精确取出成员名，
