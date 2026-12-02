@@ -108,6 +108,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Release Latest 指针修正**：v2.20.5/v2.20.6 为事后补建，`gh release list` 的 `Latest`
   标记曾误指 v2.20.5（GitHub 按创建时间而非版本号排序）⇒ 已 `gh release edit v2.20.7 --latest`
   正位。
+- **工程陷阱留痕：docs-only 提交也会造成安装态漂移**。本条补记本身写进 `CHANGELOG.md`
+  之后，`install_state_check.py` 立即从 CONSISTENT 回到 DRIFT（1 项：`CHANGELOG.md`
+  内容陈旧）——因为 `CHANGELOG.md` **是分发资产**，源码侧一改、安装态就滞后。
+  ⇒ **正确顺序：安装态同步必须是「所有提交都落定之后」的最后一个动作**；任何在其后
+  的提交（含纯文档）都要重跑同步。本轮已按此顺序二次收敛（同步 HEAD 版 `CHANGELOG.md`
+  后复测 CONSISTENT / 159 文件全一致）。
+  ⇒ 反向推论（供后续排期参考）：`04-test/` 与 `.harness-kb/` 不在分发口径内，改动它们
+  **不会**造成安装态漂移；**只有分发包内的文件改动才会**。
 
 ## [2.20.6] — 2026-12-01 ★N2 补跑闭环：溯源表多命中歧义 + sections 模式 design 缺失假绿（两条真缺陷）
 
