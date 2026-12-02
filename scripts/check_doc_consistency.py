@@ -442,7 +442,9 @@ def count_workflow_steps_per_job(text: str) -> dict:
     为何不能用「`- name:` 正则」计数——**实测会漏计 2 步**：
     workflow 的前两步是 ``- uses: actions/checkout@v5`` /
     ``- uses: actions/setup-python@v6``，**没有 ``name:`` 字段** ⇒
-    ``^\\s*- name:`` 只数到 28，真值是 30。
+    ``^\\s*- name:`` 只数到 29，真值是 31（2026-12-02 实测订正：
+    原文档写「只数到 28，真值是 30」——随 CI 新增 step 已再次漂移，
+    故本函数与本注释的**真值一律以实测为准**，不要硬编码）。
     仓库自己的 ``04-test/一致性审计报告.md:63`` 早已记载此陷阱
     （「具名 `- name:` step = 28 个，另 checkout/setup-python 两个 `uses:`」）。
 

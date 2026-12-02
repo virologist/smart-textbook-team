@@ -60,20 +60,58 @@ from pathlib import Path
 DEFAULT_RUBRIC_PATH = Path(__file__).resolve().parent.parent / "references" / "chapter-structure.md"
 
 # §2 表行：| 知识严谨性 | 30% | ... |
-RE_RUBRIC_ROW = re.compile(r"^\|\s*([^|]+?)\s*\|\s*(\d+)\s*%\s*\|", re.M)
+RE_RUBRIC_ROW = re.compile(r"^\|\s*([^|]+?)\s*\|\s*(\d+)\s*%?\s*\|", re.M)
+
+# ★N3（2026-12-02）：rubric SSOT **自检键集**。
+# 病史：原实现只做「正则匹配到几行就收几行」，表格格式一漂移（去掉 % 号 /
+#   权重写成小数 / §2 标题改名）就**静默返回空字典**——不抛异常、不告警。
+#   而 score_quality.py 主流程判「解析为空 ⇒ exit 2」（fail-closed），
+#   check_manuscript.py 的 4.14f 却把它当成「自定义维度集 ⇒ N/A 放行」，
+#   两处口径撕裂 ⇒ 4.14f（唯一能拦「权重此消彼长但 total 自洽」篡改的判据）
+#   在 SSOT 失效时**静默假绿**。
+# 本常量给出期望五维键集：解析结果与之不符 ⇒ 抛 RubricError（判据失效 ≠ 通过）。
+EXPECTED_RUBRIC_DIMS = ("知识严谨性", "前沿性", "易懂易学", "职业教育适配", "规范性")
+
+
+class RubricError(Exception):
+    """rubric SSOT 不可用（解析为空 / 键集不符 / 权重和 ≠100）。
+
+    刻意与「用户自定义 rubric」分开：自定义走 `--rubric` 显式传入，
+    由 load_rubric_file() 单独处理；此处只针对**默认 SSOT** 的解析失败。
+    """
 
 
 def load_default_rubric(path: Path = DEFAULT_RUBRIC_PATH) -> dict[str, int]:
-    """解析 chapter-structure.md §2 五维表 → {维度名: 权重}（权重为整数百分点）。"""
+    """解析 chapter-structure.md §2 五维表 → {维度名: 权重}（权重为整数百分点）。
+
+    ★N3 fail-closed：解析结果必须与 EXPECTED_RUBRIC_DIMS 键集**完全一致**
+      且权重和 == 100，否则抛 RubricError——绝不静默返回空字典或残缺字典。
+      「判据失效」必须显式失败，不能降级成 N/A 放行。
+    """
     text = path.read_text(encoding="utf-8")
     m = re.search(r"^##\s*2\..*?$([\s\S]*?)^##\s", text + "\n## ", re.M)
-    section = m.group(1) if m else text
+    if not m:
+        raise RubricError(
+            f"chapter-structure.md §2 小节定位失败（『## 2.』标题不存在或格式漂移）: {path}")
+    section = m.group(1)
     rubric: dict[str, int] = {}
     for name, weight in RE_RUBRIC_ROW.findall(section):
         name = name.strip()
         if name in ("维度", "---") or set(name) <= {"-", " "}:
             continue
         rubric[name] = int(weight)
+    # ── 自检：键集 + 权重和 ──
+    if not rubric:
+        raise RubricError(
+            f"chapter-structure.md §2 五维表解析为空（rubric SSOT 失效）: {path}")
+    got = set(rubric)
+    want = set(EXPECTED_RUBRIC_DIMS)
+    if got != want:
+        raise RubricError(
+            f"rubric 维度键集与期望不符（缺 {sorted(want - got)} / 多 {sorted(got - want)}）: {path}")
+    wsum = sum(rubric.values())
+    if wsum != 100:
+        raise RubricError(f"rubric 权重和 = {wsum}（应为 100）: {path}")
     return rubric
 
 
@@ -111,10 +149,15 @@ def main() -> int:
             print(f"[ERROR] --rubric 不可用: {e}", file=sys.stderr)
             return 2
     else:
-        rubric = load_default_rubric()
-        if not rubric:
-            print("[ERROR] chapter-structure.md §2 五维表解析为空（rubric SSOT 失效）",
-                  file=sys.stderr)
+        try:
+            rubric = load_default_rubric()
+        except (RubricError, OSError, UnicodeDecodeError) as e:
+            # ★N3：默认 rubric 解析失败 ⇒ fail-closed（exit 2）。
+            # 旧实现靠「load_default_rubric 返回空字典」来判失败——但那函数
+            # 静默返回 {} 而不抛异常，导致下游把「SSOT 失效」与「用户用了
+            # 自定义维度集」混为一谈。现在解析器直接抛 RubricError。
+            print(f"[ERROR] chapter-structure.md §2 五维表解析失败"
+                  f"（rubric SSOT 失效）: {e}", file=sys.stderr)
             return 2
 
     # ── --dim 解析：名称=得分 ──

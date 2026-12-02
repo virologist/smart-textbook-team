@@ -25,6 +25,9 @@ import sys
 from datetime import date
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import ReadError, read_text  # noqa: E402
+
 # 数据型陈述行的识别：通用层保持学科中立——不写死兽医/流行病学等学科词，
 # 而是用「含数值（整数/小数/百分数）」这一学科无关判据识别数据型行。
 # 具体学科词（发病率/效价/日龄…）应下沉到 profiles/，不污染通用门禁脚本。
@@ -35,13 +38,29 @@ RE_CONFLICT = re.compile(r"冲突|矛盾|contradict|不一致", re.I)
 
 
 def _retrieval_text(retrieval_dir: str) -> str:
+    """读检索目录下的全部 *.md 并拼成一份文本。
+
+    ★N3（2026-12-02）读端契约接入（F3 未传播点的补齐）：
+      旧实现用 `errors="ignore"`——非法字节被静默丢弃。实测后果（假绿）：
+        · 坏字节文件 → 数据型行 0、带标签 0 → 覆盖率算成 0/0 = 100% → PASS
+        · 1 正常 + 1 坏字节 → 坏的那份内容整份消失，同样 PASS
+      即「读不出来的检索稿」被判为「检索质量 100% 合格」。
+      现走 `_common.read_text()` 三态契约：
+        · str   → 正常拼接
+        · None  → 文件不存在（合法缺席，跳过）
+        · ReadError → 路径存在但读不出（权限/非 UTF-8）→ **显式抛出**，
+          由 main() 转 exit 2「判据没跑」，绝不降级为空串放行。
+    """
     d = Path(retrieval_dir)
     if not d.is_dir():
         return ""
-    return "\n".join(
-        p.read_text(encoding="utf-8", errors="ignore")
-        for p in sorted(d.glob("*.md"))
-    )
+    parts: list[str] = []
+    for p in sorted(d.glob("*.md")):
+        text = read_text(p)          # None=不存在 / 抛 ReadError=读不出
+        if text is None:
+            continue
+        parts.append(text)
+    return "\n".join(parts)
 
 
 def check(design_path: str, retrieval_dir: str) -> dict:
@@ -54,14 +73,23 @@ def check(design_path: str, retrieval_dir: str) -> dict:
 
     lines = [ln for ln in rtext.splitlines() if RE_NUM.search(ln)]
     tagged = [ln for ln in lines if RE_TAG.search(ln)]
-    cov = (len(tagged) / len(lines)) if lines else 1.0
-    cov_pass = cov >= 0.80
+    # ★N3：0/0 恒真陷阱——原实现 `cov = tagged/lines if lines else 1.0`，
+    #   样本量为 0 时覆盖率被算成 100%（空集恒真）⇒ 判据零命中反而绿灯。
+    #   现改为：样本量为 0 ⇒ 该判据**不成立**（判 FAIL，不是 N/A 放行）。
+    if lines:
+        cov = len(tagged) / len(lines)
+    else:
+        cov = 0.0
+    cov_pass = bool(lines) and cov >= 0.80
 
     years = [int(y) for y in RE_YEAR.findall(rtext)]
     cur = date.today().year
     recent = [y for y in years if cur - 10 < y <= cur]
-    rec = (len(recent) / len(years)) if years else 1.0
-    rec_pass = rec >= 0.80
+    if years:
+        rec = len(recent) / len(years)
+    else:
+        rec = 0.0
+    rec_pass = bool(years) and rec >= 0.80
 
     conflicts = len(RE_CONFLICT.findall(rtext))
 
@@ -69,12 +97,16 @@ def check(design_path: str, retrieval_dir: str) -> dict:
         {
             "id": "G2.1", "name": "覆盖率 ≥80% 数据带标签",
             "pass": cov_pass, "level": "FAIL",
-            "detail": f"数据型行 {len(lines)}，带标签 {len(tagged)}，覆盖率 {cov*100:.1f}%",
+            "detail": (f"数据型行 {len(lines)}，带标签 {len(tagged)}，覆盖率 {cov*100:.1f}%"
+                       if lines else
+                       "数据型行 0 —— 无可判定的数据型陈述（判据不成立，不是 100% 合格）"),
         },
         {
             "id": "G2.2", "name": "时效性 近10年 ≥80%",
             "pass": rec_pass, "level": "FAIL",
-            "detail": f"年份样本 {len(years)}，近10年 {len(recent)}，占比 {rec*100:.1f}%",
+            "detail": (f"年份样本 {len(years)}，近10年 {len(recent)}，占比 {rec*100:.1f}%"
+                       if years else
+                       "年份样本 0 —— 无可判定的年份样本（判据不成立，不是 100% 合格）"),
         },
         {
             "id": "G2.3", "name": "冲突项已列明（人工裁决）",
@@ -97,7 +129,14 @@ def main() -> int:
     ap.add_argument("--json", action="store_true", help="输出 JSON")
     args = ap.parse_args()
 
-    rep = check(args.design, args.retrieval_dir)
+    try:
+        rep = check(args.design, args.retrieval_dir)
+    except ReadError as e:
+        # ★N3：检索稿存在但读不出（权限 / 非 UTF-8）⇒ 判据没跑 ⇒ exit 2。
+        # 旧实现在此处抛裸 PermissionError/UnicodeDecodeError traceback，
+        # fail-closed 虽成立但不可读；现在转成中文诊断 + 规范退出码。
+        sys.stderr.write(f"[check_gate_retrieval] 检索产物读取失败（判据未执行）: {e}\n")
+        return 2
     if "error" in rep:
         sys.stderr.write(f"[check_gate_retrieval] {rep['error']}\n")
         return int(rep.get("exit", 2))

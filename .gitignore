@@ -16,3 +16,15 @@ __pycache__/
 # 内容可由流程重建，不入 git、不进分发包（2026-11-20 全量复测 BUG-5/R-M1/R-M2）
 .harness-kb/
 .wiki-creator/
+
+# 宿主 WorkBuddy MCP 调用签名日志（2026-12-02 实测发现）
+# 现象：宿主在包根生成 receipts/receipts.jsonl，逐条记录本会话的
+#   Bash / ToolSearch / Grep 调用（signed=false，因 protect-mcp.key 缺失）。
+# 性质：**宿主运行时产物，与本项目资产无关**——入 git 会污染工作树、
+#   且把「宿主在我机器上的操作轨迹」带进分发包。
+# 判据：产物由宿主写入、与包内任何代码无引用关系 ⇒ 一律不入库。
+receipts/
+
+# 同批实测发现的同类宿主副产物：0 字节空文件「rubric」（protect-mcp 密钥缺失
+#   时的哨兵文件）。按同一原则不入库。
+/rubric

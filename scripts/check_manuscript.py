@@ -1128,19 +1128,46 @@ def check_r5_score(work_root: Path, chapter: str, r: Result):
 
     # 4.14f 缺省五维 rubric 下权重不得篡改（dim 集 == 默认 rubric 集时才成立；
     # 六维/自定义 profile 走 --rubric，只受 4.14b 权重和约束）
+    #
+    # ★N3（2026-12-02）fail-closed 修复——本判据是**唯一**能拦
+    # 「权重此消彼长但 total 自洽」篡改的判据（4.14b 只查权重和=100、
+    # 4.14c 只查 total 自洽），一旦失效等于反伪造能力归零。
+    # 旧实现（:1131-1143）三处缺陷叠加成假绿通道：
+    #   ① `except Exception: rubric = {}` —— 解析器任何异常都吞掉；
+    #   ② `if rubric and ...` —— 空字典落 else 分支，判「自定义维度集 N/A」；
+    #   ③ load_default_rubric() 本身**静默返回 {}**（表格格式漂移时），
+    #      不抛异常 ⇒ ① 永不触发、② 恒真 ⇒ 篡改权重后 4.14f 判 PASS。
+    # 实测复现：把 chapter-structure.md §2 表的「30%」写成「30」，
+    # 4.14f 输出「维度权重与 rubric SSOT 一致（自定义维度集，N/A）」ok=True。
+    # 现口径（与 score_quality.py 主流程对齐）：
+    #   · rubric SSOT 解析失败（抛 RubricError / 不可用）⇒ **判 FAIL**
+    #     （判据失效 ≠ 通过；fail-closed）
+    #   · rubric 可用但 dim 集 ≠ rubric 集 ⇒ 合法「自定义维度集」⇒ N/A 放行
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from score_quality import load_default_rubric
-        rubric = load_default_rubric()
-    except Exception:
-        rubric = {}
-    if rubric and set(dims) == set(rubric):
-        bad = {n: (dims[n].get("weight"), rubric[n])
-               for n in rubric if dims[n].get("weight") != rubric[n]}
-        r.add("4.14f", "维度权重与 rubric SSOT 一致", not bad,
-              f"权重被篡改（文件/rubric）: {bad}" if bad else "")
+    except Exception as e:
+        # 连模块都导不进来 ⇒ 判据跑不了 ⇒ FAIL（不放行）
+        r.add("4.14f", "维度权重与 rubric SSOT 一致", False,
+              f"rubric 模块导入失败（判据未执行，非通过）: {e}")
     else:
-        r.add("4.14f", "维度权重与 rubric SSOT 一致（自定义维度集，N/A）", True)
+        try:
+            rubric = load_default_rubric()
+        except Exception as e:
+            # ★关键修复：SSOT 解析失败不再降级为「自定义维度集 N/A」，
+            # 而是显式 FAIL——这正是旧实现放行篡改权重的通道。
+            r.add("4.14f", "维度权重与 rubric SSOT 一致", False,
+                  f"rubric SSOT 不可用（判据失效，非通过）: {e}")
+        else:
+            if set(dims) == set(rubric):
+                bad = {n: (dims[n].get("weight"), rubric[n])
+                       for n in rubric if dims[n].get("weight") != rubric[n]}
+                r.add("4.14f", "维度权重与 rubric SSOT 一致", not bad,
+                      f"权重被篡改（文件/rubric）: {bad}" if bad else "")
+            else:
+                # 合法自定义维度集（六维 profile / --rubric）⇒ N/A 放行。
+                # 此时反伪造只剩 4.14b（权重和=100）+ 4.14c（total 自洽）。
+                r.add("4.14f", "维度权重与 rubric SSOT 一致（自定义维度集，N/A）", True)
 
 
 def main() -> int:

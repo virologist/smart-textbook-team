@@ -281,11 +281,6 @@ def expand(pattern: str, chapter: str, slug: str = '') -> str:
     return out
 
 
-def _match_glob(path: str, pattern: str) -> bool:
-    """glob 匹配（支持 ** 跨层与 * 单层）。"""
-    return fnmatch.fnmatch(path, pattern)
-
-
 def _resolve_artifact(work_root: Path, rel: str) -> Path:
     return work_root / rel
 

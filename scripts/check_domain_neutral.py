@@ -35,6 +35,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import ReadError, read_text  # noqa: E402
+
 # ── 规则①：学科常量词表（分级，ADR-02 首版词表的执行细化）─────────────
 # HARD「判据执行体词」：触发词/指标/禁用词——写死在通用层 = 换学科即失效 = FAIL。
 # SOFT「机构/法规/学科名」：作为核验源示例/白名单/默认学科说明出现在通用层是合理的
@@ -145,8 +148,16 @@ def _docstring_ranges(text: str) -> set[int]:
 def _iter_code_lines(path: Path):
     """产出 (行号, 行内容) 的「代码/正文」行。.py 跳过 # 注释与 docstring
     （docstring 用 ast 识别，避免单行 docstring / 字符串字面量错位），
-    .md 只扫 ``` 代码块内（正文的学科词是「示例/说明」，非判据写死）。"""
-    text = path.read_text(encoding="utf-8", errors="ignore")
+    .md 只扫 ``` 代码块内（正文的学科词是「示例/说明」，非判据写死）。
+
+    ★N3（2026-12-02）读端契约接入：旧实现 `errors="ignore"` 会把
+      非法字节静默丢弃 ⇒ 该文件里若恰好藏着学科常量词，判据会**漏命中**
+      （漏检）。虽不像门禁 2 那样构成「0/0 恒真假绿」，仍属 F3 未传播的口子。
+      现走 `_common.read_text()`：读不出 → 抛 ReadError → main 转 exit 2。
+    """
+    text = read_text(path)
+    if text is None:
+        return
     if path.suffix == ".py":
         ds = _docstring_ranges(text)
         for lineno, line in enumerate(text.splitlines(), 1):
@@ -185,8 +196,12 @@ def check_domain_terms(root: Path) -> tuple[list[dict], list[dict]]:
 def _iter_audience_lines(path: Path):
     """学段词扫描的行产出器：.md 扫**正文**（学段画像写死在通用行文里，
     与学科词只扫代码块不同——学段常量的病灶恰是正文散文）+ 代码块；
-    .py 跳过注释与 docstring（同学科词口径）；.yml/.sh 全行。"""
-    text = path.read_text(encoding="utf-8", errors="ignore")
+    .py 跳过注释与 docstring（同学科词口径）；.yml/.sh 全行。
+
+    ★N3（2026-12-02）读端契约接入（同学科词扫描口径，见 _iter_code_lines）。"""
+    text = read_text(path)
+    if text is None:
+        return
     if path.suffix == ".py":
         ds = _docstring_ranges(text)
         for lineno, line in enumerate(text.splitlines(), 1):
@@ -249,7 +264,11 @@ def check_paths(root: Path) -> list[dict]:
             continue
         if p.name in PATH_SKIP_FILES:
             continue
-        for lineno, line in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+        # ★N3（2026-12-02）读端契约接入：读不出 → 抛 ReadError（判据失效）。
+        text = read_text(p)
+        if text is None:
+            continue
+        for lineno, line in enumerate(text.splitlines(), 1):
             for pat in PATH_PATTERNS:
                 m = pat.search(line)
                 if m:
@@ -265,9 +284,16 @@ def main() -> int:
     args = ap.parse_args()
 
     root = Path(args.root).expanduser()
-    hard_hits, soft_hits = check_domain_terms(root)
-    aud_hard, aud_soft = check_audience_terms(root)
-    path_hits = check_paths(root)
+    try:
+        hard_hits, soft_hits = check_domain_terms(root)
+        aud_hard, aud_soft = check_audience_terms(root)
+        path_hits = check_paths(root)
+    except ReadError as e:
+        # ★N3：被扫文件存在但读不出（权限 / 非 UTF-8）⇒ 判据没跑 ⇒ exit 2。
+        # 旧实现在此处静默跳过（errors="ignore"）⇒ 漏检却不报。
+        sys.stderr.write(
+            f"[check_domain_neutral] 被扫文件读取失败（判据未执行）: {e}\n")
+        return 2
 
     if args.json:
         print(json.dumps({"hard_hits": hard_hits, "soft_hits": soft_hits,

@@ -176,12 +176,28 @@ def main():
         # README 正文别处出现旧值 13.4KB 时不会被发现 —— 实测确实存在第二处残留）。
         # 排除表格行：里程碑表里的 "team-lead 22.1KB→6.8KB" 是**历史数值**，
         # 不是当前态声明，拿它比对会把历史演进记录误判为漂移。
+        #
+        # ★N3（2026-12-02）正则盲区修复：旧正则 `主理人[^。\n]*?([0-9]+\.?[0-9]*)\s*KB`
+        # 用 `[^。\n]*?` 限定「主理人」与数字之间**不能跨句号**。实测漏检：
+        # README「- **WorkBuddy**：…主理人糜编澜会先澄清需求（…）。…常驻核心 30.2KB」
+        # 里「主理人」与「30.2KB」之间隔了一个句号 ⇒ 该行**匹配不到** ⇒
+        # 一处 6.7KB 的体积漂移（30.2 vs 实测 36.9）长期无人报警。
+        # 现改为：**主理人/常驻核心 出现在同一段落（空行分段）内即纳入判定**，
+        # 并额外扫「常驻核心 N KB」句式（不要求同句含「主理人」）。
         claims: list[float] = []
-        for ln in rt.splitlines():
-            if ln.lstrip().startswith("|"):
-                continue
-            claims += [float(x) for x in re.findall(
-                r"主理人[^。\n]*?([0-9]+\.?[0-9]*)\s*KB", ln)]
+        for para in re.split(r"\n\s*\n", rt):
+            for ln in para.splitlines():
+                if ln.lstrip().startswith("|"):
+                    continue
+                # 句式①：含「主理人」或「常驻核心」的行，段内任意 N KB 声明
+                if ("主理人" in ln or "常驻核心" in ln
+                        or "主理人体积" in ln):
+                    claims += [float(x) for x in re.findall(
+                        r"([0-9]+\.?[0-9]*)\s*KB", ln)]
+                # 句式②：同段落内「常驻核心 N KB」（跨行时「常驻核心」与数字分行）
+                elif "常驻核心" in para:
+                    claims += [float(x) for x in re.findall(
+                        r"常驻核心[^0-9\n]{0,20}([0-9]+\.?[0-9]*)\s*KB", ln)]
         if claims:
             lead_bytes = os.path.getsize(os.path.join(d, "agents", f"{TEAM_LEAD_ID}.md"))
             actual_kb = lead_bytes / 1024

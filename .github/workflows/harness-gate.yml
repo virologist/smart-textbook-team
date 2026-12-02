@@ -20,7 +20,14 @@ name: harness-gate
 #   8) 相位一致性门禁         PHASE_ORDER 唯一权威，文档只许引用不许复述（ADR-04，2026-11-01）
 #   9) 协议组件评测门禁       protocol_eval.py 总分 >= 0.80 + 每组件 >= 0.80（R1，2026-11-05）
 #                          —— 闭环末环「评测回归」的执行体；此前只存在于文档文字、零实现
-#  （以上 9 项为门禁**族**，实际展开为 30 个 step —— 族与 step 是多对一关系）
+#  （以上 9 项为门禁**族**，实际展开为 31 个 step —— 族与 step 是多对一关系）
+#      ★2026-12-02 实测订正：原写「30 个 step」，实测真值为 31
+#        （29 个具名 `- name:` step + 2 个无 name 的 `uses:` step：
+#         actions/checkout@v5 与 actions/setup-python@v6）。
+#        计数口径 = check_doc_consistency.py 的 count_workflow_steps_per_job()
+#        （按 job 分块统计，与 yaml.safe_load 取值一致）。
+#        ⚠️ D8 判据只扫 .md，**扫不到本文件** ⇒ 此处漂移不会被门禁抓住，
+#          改门禁后必须手工同步本行 + README 的「CI 门禁 N 步」声明。
 on:
   push:
     branches: [master, main]

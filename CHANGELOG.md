@@ -3,6 +3,82 @@
 All notable changes to **smart-textbook-team** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.20.7] — 2026-12-02 ★N3 复核闭环：4.14f 反伪造假绿 + 门禁 2 读端假绿 + 体积漂移盲区（三条真缺陷）
+
+> 管家节点指令：对「智能教材编写天团」做系统性诊断与复核（四项诊断任务 + 全库代码
+> 审计六类清单），结论须区分「事实观察」与「推断」并标明依据来源。成员分线执行
+> （tester / consistency-auditor / architect），其中后两名因 429 配额上限中断，
+> 其职责由主理人独立承担（机械核对 + 沙箱负控制实证）。
+> 完整报告见 `04-test/专家团诊断与全库审计报告-2026-12-02.md`。
+> 结论：**3 条真缺陷已修（含 1 条 P0 反伪造假绿）+ 3 条低危登记 + 5 条待审清单**。
+
+### Fixed
+- **P0 `check_manuscript.check_r5_score` 4.14f rubric SSOT 失效 ⇒ 静默假绿**（反伪造能力归零）：
+  4.14f 是**唯一**能拦「权重此消彼长但 total 自洽」篡改的判据——4.14b 只查权重和=100、
+  4.14c 只查 total 自洽，两者都能被「调高便宜维度 + 降贵维度 + 维持权重和与 total」
+  同时骗过。旧实现（`:1131-1143`）三处缺陷叠加成假绿通道：
+  ① `except Exception: rubric = {}` 吞掉解析器任何异常；② `if rubric and ...`
+  在空字典时落 else 分支判「自定义维度集 N/A」放行；③ `load_default_rubric()` 本身
+  **静默返回 `{}`**（表格格式漂移时）⇒ ① 永不触发、② 恒真。
+  端到端复现：把 `chapter-structure.md` §2 表的「30%」写成「30」，
+  4.14f 输出「维度权重与 rubric SSOT 一致（自定义维度集，N/A）」`ok=True`。
+  现口径：**rubric SSOT 解析失败 ⇒ 4.14f 判 FAIL**（判据失效 ≠ 通过）；
+  合法自定义维度集（六维 profile / `--rubric`）⇒ 仍 N/A 放行，与 `score_quality.py`
+  主流程（对同一情况 `exit 2`）口径对齐。
+- **P0 `score_quality.load_default_rubric` 解析器脆条件**（返 SSOT 校验能力）：
+  ① 表格格式漂移（`30%` → `30`）时静默返回空字典；② `## 2.` 标题改名时
+  `section = text` 落全文误匹配；③ 键集与权重和从不校验。
+  现改为 **`%` 可选 + §2 小节定位失败即抛 + 键集自检 + 权重和=100 自检**，
+  失败抛 `RubricError`（新增公开异常类）。取舍说明：`%` 丢失属装饰性漂移，
+  放宽正则后仍能正确解析并照常拦截权重篡改（不退化）；维度行缺失 / 权重和≠100 /
+  §2 定位失败属**真损坏** ⇒ fail-closed。
+- **P1 `check_gate_retrieval.py` 坏字节 ⇒ 覆盖率 100% 假绿**（门禁 2）：
+  `_retrieval_text` 用 `errors="ignore"` 静默丢弃非法字节，实测坏字节文件 →
+  「数据型行 0，带标签 0，覆盖率 100.0%」「年份样本 0，近10年 0，占比 100.0%」
+  → `ok=True exit=0`；1 正常 + 1 坏字节混合场景同样假绿。根因两层：
+  ① `errors='ignore'` 吞坏字节；② `cov = ... if lines else 1.0` 让 **0/0 恒真**
+  ⇒ 样本量为 0 反被判 100% 合格。现接入 `_common.read_text()` 三态契约
+  （`ReadError` → `exit 2`「判据没跑」）+ 样本量为 0 时判据**不成立 ⇒ FAIL**。
+- **P1 `test_manifest_sync.M10c` 正则盲区 ⇒ 6.7KB 体积漂移长期无人报警**：
+  旧正则 `主理人[^。\n]*?([0-9]+\.?[0-9]*)\s*KB` 限定「主理人」与数字之间**不能跨句号**，
+  而 README「…主理人糜编澜会先澄清需求（…）。…常驻核心 30.2KB」跨了一个句号
+  ⇒ 该行匹配不到 ⇒ 30.2KB（v2.14.0 旧值）与实测 36.9KB 的漂移**从未被门禁发现**。
+  现改为段落级匹配（含「常驻核心 N KB」独立句式），并订正 README 该处声明。
+- **P2 `contract_check._match_glob()` 零调用孤儿函数**（删除）：
+  全仓仅定义处命中、无 B9「公共 API 保留」裁决注释、包内无
+  `pyproject.toml`/`setup.py`/`entry_points` 暴露 ⇒ 无包外消费者路径。
+  按 D1/D2 先例删除。★同时订正 v2.20.4 CHANGELOG 里「`_match_glob` 仍有真实调用
+  （`:817/819/888`）」的错误记述——那三个行号是 `_norm_path` 的调用点，
+  `_match_glob` 自 v2.20.4 起已无调用点（唯一调用点 `:656` 在 eef8977 的
+  路径归一化重构中被内联为 `fnmatch.fnmatch` 直调）。
+- **P2 CI 步数声明漂移**（3 处）：实测真值 **31 步**（29 具名 `- name:` +
+  2 个无 name 的 `uses:` step），但 `.github/workflows/harness-gate.yml` 头注写
+  「30 个 step」、`check_doc_consistency.count_workflow_steps_per_job` docstring
+  写「真值是 30」、README 写「31 步」。三处口径不一。已统一为 31。
+  ★根因留痕：**D8 判据只扫 `.md`**（实测 `_iter_md` 命中 35 个文件、全为 `.md`），
+  ⇒ 扫不到 `.yml` 头注与 `.py` docstring ⇒ 这两处漂移不可能被门禁抓住。
+- **P2 `.gitignore` 未覆盖宿主运行时产物**：宿主 WorkBuddy MCP 在包根生成
+  `receipts/receipts.jsonl`（本会话 41 条调用签名日志，全部 `signed=false`——
+  `protect-mcp.key` 缺失）与 0 字节哨兵文件 `rubric`。二者与本项目资产无关，
+  入库会污染工作树并把宿主操作轨迹带进分发包。已加 ignore 规则。
+
+### Added
+- `tests/test_rubric_ssot_failclosed.py`（新文件，9 例）：rubric SSOT fail-closed
+  全链路回归——装饰性漂移仍正确解析 / 小数权重 fail-closed / 维度行缺失 fail-closed /
+  权重和≠100 fail-closed / §2 标题改名 fail-closed / 不可读文件 fail-closed /
+  **4.14f 在 rubric SSOT 失效时判 FAIL** / 4.14f 对篡改权重仍 FAIL（旧防线不退化）。
+  含「还原后字节级校验」断言，防止测试污染工作区。
+- `tests/test_check_gate_retrieval.py` +7 例：坏字节 / 坏字节 exit 码为 2 /
+  正常+坏字节混合 / 权限 000（且不抛裸 traceback）/ **0 数据型行 ⇒ FAIL** /
+  **0 年份样本 ⇒ FAIL** / 正常检索稿仍 PASS（防修复堵死好路径）。
+
+### Verified
+- 本地 `run_all.py` 全绿：10 机械门禁 + 静态契约 + pytest **553 passed / 3 skipped**
+  （collected 556，较 v2.20.6 的 537/540 新增 16 例）；pyflakes 零告警（rc=0）。
+- 性能基线复测：10 项机械门禁合计 **1.49s**（学科中立最慢 0.56s，本轮读端接入后
+  由 0.85s 降下来）；pytest 82.24s 占全流程 **98.2%** ⇒ 瓶颈在测试套件而非门禁。
+- 4.14f 端到端假绿复现与修复验证均在**沙箱副本**完成，`finally` 还原 + 字节校验 OK。
+
 ## [2.20.6] — 2026-12-01 ★N2 补跑闭环：溯源表多命中歧义 + sections 模式 design 缺失假绿（两条真缺陷）
 
 > 审计报告 N2 项补跑（v2.20.3 首轮四成员分线因 429 中断）：`check_manuscript.py` 与
@@ -106,8 +182,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   该函数无 B9「公共 API 保留」裁决（与 D3 的 3 个保留函数明确区分）⇒ 留存只会诱导误用指错路径，删除。
 - **D2 `contract_check.py` `_scan_glob()`**：零调用死函数，是路径归一化重构后的孤儿——现判定逻辑
   改为对 `produces` / `present` 列表直接 `fnmatch` 匹配，不再需要「扫盘找实际文件」这条独立通道。
-  同样无 B9 注释。删除后 `fnmatch` 仍有 14 处使用点，`_match_glob` / `_norm_path` 均有真实调用
-  （`contract_check.py:817/819/888`），无悬空 import。
+  同样无 B9 注释。删除后 `fnmatch` 仍有 14 处使用点，`_norm_path` 仍有真实调用，
+  无悬空 import。
+  ⚠️ **2026-12-02 订正**：此处原写「`_match_glob` / `_norm_path` 均有真实调用
+  （`contract_check.py:817/819/888`）」——**该表述有误**：`817/819/888` 是
+  `_norm_path` 的调用点；`_match_glob` 自 v2.20.4 起已无任何调用点
+  （其唯一调用点 `:656` 在 eef8977 引入时的路径归一化重构中被内联为
+  `fnmatch.fnmatch` 直调）。该函数已于 v2.20.7 作为零调用孤儿一并删除。
 - **包外消费者核验依据**：全仓全类型 `grep` 仅命中定义处；两脚本为 `scripts/` 下独立 CLI，
   包内无 `pyproject.toml` / `setup.py` / `entry_points` / `console_scripts` 暴露 ⇒ 不存在以 import
   形式消费这两个符号的包外路径。
