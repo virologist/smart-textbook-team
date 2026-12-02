@@ -79,6 +79,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   由 0.85s 降下来）；pytest 82.24s 占全流程 **98.2%** ⇒ 瓶颈在测试套件而非门禁。
 - 4.14f 端到端假绿复现与修复验证均在**沙箱副本**完成，`finally` 还原 + 字节校验 OK。
 
+#### 发布后补记（2026-12-02，不动版本号）
+
+> 以下为 **tag/Release 之后**的运维收尾与事实核对记录，不属于 `v2.20.7` 分发包内容
+> （沿用 `83aea7c` docs 类型后补先例，不升版本号、不打新 tag）。
+
+- **宿主 cache 同步 2.20.4 → 2.20.7**（发布链最后一环）：`my-experts` 是
+  `type: directory` + `autoUpdate: false` 的目录型 marketplace，**宿主不会自动同步源码到
+  安装态**，且宿主运行时实际加载的是 `plugins/cache/` 而非源码 ⇒ 源码改了/推了/tag 了，
+  专家团跑的仍是旧代码。本轮实测同步前 `install_state_check.py --pkg smart-textbook-team`
+  报 **DRIFT**（安装态 158 文件 / 缺 `tests/test_rubric_ssot_failclosed.py` / 22 项内容陈旧），
+  即 v2.20.5/2.20.6/2.20.7 三个版本的门禁修复在宿主侧**全部未生效**。同步做法沿用
+  v2.9.0「L4b 安装态同步」既有口径：`git archive v2.20.7`（只含已提交内容，不混入在制品）
+  → 按 `package_release.sh` 的分发排除口径清理（`04-test` / `docs/00_archive` /
+  `.harness-kb` / `.wiki-creator` / `__pycache__` / `.pytest_cache`）→ 写入
+  `cache/my-experts/smart-textbook-team/2.20.7/`（159 文件）→ 注册表 `installPath` /
+  `version` / `lastUpdated` 更新、**保留 `installedAt`** → 旧目录打 `.orphaned_at`
+  （宿主既有孤儿回收机制）。同步前注册表已备份至
+  `plugins/installed_plugins.20261202-123356-2.20.7-sync.json`。
+  同步后 `install_state_check.py` 报 **CONSISTENT（159 文件全一致）**。
+- 安装态冒烟（不只是「文件一致」，而是「跑起来真生效」）：① 破坏 rubric 维度键集后
+  `load_default_rubric()` 在安装态真实抛 `RubricError`（P0-1 fail-closed 生效）；
+  ② 坏字节检索稿 → `check_gate_retrieval.py` exit 2 并打中文诊断（P0-2 读端生效）；
+  ③ 0 数据行稿 → G2.1/G2.2 双 FAIL 且 detail 明示「判据不成立，不是 100% 合格」
+  （0/0 恒真假绿已堵）；④ 12 个关键模块导入 12/12 通过；
+  ⑤ 安装态 `tests/run_all.py` 全绿（556 collected / 553 passed / 3 skipped）。
+  验证后清理了跑测试产生的 `.pytest_cache`（安装态文件数回到 159，重新校验仍 CONSISTENT）。
+- **Release Latest 指针修正**：v2.20.5/v2.20.6 为事后补建，`gh release list` 的 `Latest`
+  标记曾误指 v2.20.5（GitHub 按创建时间而非版本号排序）⇒ 已 `gh release edit v2.20.7 --latest`
+  正位。
+
 ## [2.20.6] — 2026-12-01 ★N2 补跑闭环：溯源表多命中歧义 + sections 模式 design 缺失假绿（两条真缺陷）
 
 > 审计报告 N2 项补跑（v2.20.3 首轮四成员分线因 429 中断）：`check_manuscript.py` 与
