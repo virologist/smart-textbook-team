@@ -3,6 +3,211 @@
 All notable changes to **smart-textbook-team** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.20.8] — 2026-12-02 ★非 ASCII 路径忽略失效：中文名被忽略文件被误报「安装态缺失」（真缺陷）
+
+> 管家节点指令：按 v2.20.7 的同一口径，逐个同步其余 4 个自建包
+> （vet-med-ppt-team / triz-invention-team / viral-evo-lab / research-orchestration-team）。
+> 同步过程中在 **vet-med** 上撞出本缺陷——它不是某个包的问题，而是
+> `install_state_check.py` 的解析口径问题，影响**所有含中文名被忽略文件的包**。
+
+### Fixed
+
+- **P1 `install_state_check._git_ignored_paths` 非 ASCII 路径忽略失效**
+  ⇒ 中文名被 `.gitignore` 忽略的文件被误算作「安装态缺失」= **假漂移**：
+
+  **病灶**：git 默认对含非 ASCII 字符的路径做**引号包裹 + 八进制转义**：
+  ```
+  "02-design/C1b_R18_\345\256\236\346\226\275\350\247\204\346\240\274.md"
+  ```
+  旧实现（`:207-208`）只做 `line.strip().strip('"')` —— **引号去掉了、转义没解码**
+  ⇒ 集合里存的是 `02-design/C1b_R18_\345\256\236...`（字面反斜杠+数字），
+  而 `collect_files` 里的 `rel` 是真实 UTF-8 文件名 ⇒ **永不相等**
+  ⇒ 该文件的忽略判定静默失效，被当成「源码有、安装态没有」报为缺失。
+
+  **实证（vet-med，2026-12-02）**：同步 3.28.8 → 3.31.5 后仍报「缺失 3 项」，
+  全部落在 `02-design/` `03-code/` 下且**都是中文名**：
+  - `02-design/C1b_R18_实施规格.md`
+  - `03-code/C1b_R18_改动说明.md`
+  - `03-code/任务F_病灶②_改动说明.md`
+  `git check-ignore -v` 证明三者**确实被 `.gitignore:110/118` 忽略**；
+  `ls-files --error-unmatch` 证明**未被跟踪** ⇒ 它们本不该进分发包，
+  却因转义未解码而漏排。同一文件：旧解析命中=False / `-z` 解析命中=True。
+
+  **修复**：改用 `git ... --full-name -z`（NUL 分隔、**不做任何转义/引号**）+
+  `split('\0')` 解析，路径原样字节输出。
+  为什么不用手写八进制解码：要处理 `\"` `\\` `\t` `\n` 全套 C 转义 +
+  多字节 UTF-8 逐字节还原，容易漏；`-z` 是 git 官方机器可读模式，一步到位且不依赖 locale。
+
+  **影响面实测**（修复前后对比，5 个包）：
+  | 包 | 修复前源码计入 | 修复后 | 差异 |
+  |---|---|---|---|
+  | vet-med-ppt-team | 417 | 414 | **-3**（正是那 3 个中文名假漂移） |
+  | triz / viral-evo / research-orch / smart-textbook | 133 / 82 / 91 / 159 | 同 | 0 |
+
+  **性质判定**：这是「假漂移淹没真漂移」的又一变体——与 v2.9.0（假漂移 30:39）、
+  v2.20.0（`04-test` 双向剪枝导致漏报）同族。中文文件名在本项目**极其常见**
+  （`04-test/` 全是中文报告名），若不修，后续每次同步都会看到无法消除的假红。
+
+### Added
+
+- `tests/test_install_state_check.py` **+2 例**（负向回归，PK-TEST-01）：
+  - `test_git_ignored_non_ascii_path_is_matched`：中文名忽略路径必须能匹配上，
+    且集合中**不得残留任何八进制转义形态**（`\\3` 反证）。
+  - `test_non_ascii_ignored_file_not_reported_as_missing`：端到端复现 vet-med 现场
+    （源码有 `02-design/中文.md` 且被忽略、安装态没有）⇒ 必须判 CONSISTENT。
+  **判别力已实证**：把 `-z` 回滚成旧实现后，这 2 例**全红**（`assert 1 == 0`）；
+  恢复后 2 例全绿 ⇒ 不是「写了但测不出」的空壳用例。
+
+### Verified
+
+- 本地 `run_all.py` 全绿：10 机械门禁 + 静态契约 + pytest **555 passed / 3 skipped**
+  （collected 558，较 v2.20.7 的 553/556 新增 2 例）。
+- 4 个自建包同步后逐包实证（`git archive HEAD` 口径，只取已提交内容）：
+  | 包 | 版本变化 | 安装态文件 | 检查结果 |
+  |---|---|---|---|
+  | triz-invention-team | 2.11.2 → **2.19.0** | 133 | CONSISTENT（133 全一致） |
+  | vet-med-ppt-team | 3.28.8 → **3.31.5** | 416（计入 414） | CONSISTENT（414 全一致） |
+  | viral-evo-lab | 1.5.40 → **1.5.44** | 81 | 4 项未提交在制品 + 1 项宿主产物（见下） |
+  | research-orchestration-team | 2.6.0 → **2.6.0**（原地更新） | 88 | 7 项未提交在制品 + 3 项未跟踪（见下） |
+- 安装态导入冒烟（按注册表 `installPath`，非目录枚举）：
+  triz 24/24、vet-med 94/94、viral-evo 20/20、research-orch 12/12、smart-textbook 42/42。
+- 安装态功能级自检：`triz scripts/self_gate.py` 19/19 通过 +
+  `verify_triz_data.py --strict` 权威数据全通过；`viral-evo check_gates.py` rc=0；
+  `research-orch workmap_check.py` rc=0；`smart-textbook check_doc_consistency.py` rc=0。
+- 安装态与 `git ls-tree HEAD` 的 `-z` 精确比对（排除中文转义假象）：
+  triz 133/133、vet-med 416/416、viral-evo 81/81、research-orch 88/88
+  —— **多余 0 / 缺失 0**（各包按分发口径排除项除外）。
+- 冒烟副产物已清理并复测：`triz` 跑 `self_gate.py` 产生 `.harness/verify_state.json`
+  ⇒ 删除后复测 CONSISTENT（133 文件）。
+
+### 已知残留（不是缺陷，是「源码有未提交在制品」的正确表现）
+
+`git archive HEAD` 只同步**已提交内容**（沿用 v2.9.0「L4b 安装态同步」口径，
+不把在制品混进安装态）。因此下列包在检查器里仍显示漂移，**符合预期**：
+
+| 包 | 残留项 | 成因 |
+|---|---|---|
+| viral-evo-lab | 4 项陈旧（`_text_guard.py` / `check_gates.py` / `check_scope.py` / `verify_numbers.py`，+346/-48 行） | 未提交改动（工作树脏） |
+| viral-evo-lab | 1 项缺失（`receipts/receipts.jsonl`） | 宿主 MCP 运行产物，untracked 且未 ignore |
+| research-orchestration-team | 7 项陈旧（`rot.py` +121 / `workmap_check.py` +101 / `state_io.py` +113 等，+343/-11 行） | 未提交改动 |
+| research-orchestration-team | 3 项缺失（`observe.py` / `log_spawn.py` / `test_observe_and_spawn_ledger.py`，共 28KB） | 未跟踪新文件 |
+
+⇒ 待这两包的在制品提交后再跑一次同步即可归零。是否提交、何时提交属于发版决策，
+留给管家节点裁决，本轮**未擅自 commit 他包的工作树**。
+
+
+> 管家节点指令：对「智能教材编写天团」做系统性诊断与复核（四项诊断任务 + 全库代码
+> 审计六类清单），结论须区分「事实观察」与「推断」并标明依据来源。成员分线执行
+> （tester / consistency-auditor / architect），其中后两名因 429 配额上限中断，
+> 其职责由主理人独立承担（机械核对 + 沙箱负控制实证）。
+> 完整报告见 `04-test/专家团诊断与全库审计报告-2026-12-02.md`。
+> 结论：**3 条真缺陷已修（含 1 条 P0 反伪造假绿）+ 3 条低危登记 + 5 条待审清单**。
+
+### Fixed
+- **P0 `check_manuscript.check_r5_score` 4.14f rubric SSOT 失效 ⇒ 静默假绿**（反伪造能力归零）：
+  4.14f 是**唯一**能拦「权重此消彼长但 total 自洽」篡改的判据——4.14b 只查权重和=100、
+  4.14c 只查 total 自洽，两者都能被「调高便宜维度 + 降贵维度 + 维持权重和与 total」
+  同时骗过。旧实现（`:1131-1143`）三处缺陷叠加成假绿通道：
+  ① `except Exception: rubric = {}` 吞掉解析器任何异常；② `if rubric and ...`
+  在空字典时落 else 分支判「自定义维度集 N/A」放行；③ `load_default_rubric()` 本身
+  **静默返回 `{}`**（表格格式漂移时）⇒ ① 永不触发、② 恒真。
+  端到端复现：把 `chapter-structure.md` §2 表的「30%」写成「30」，
+  4.14f 输出「维度权重与 rubric SSOT 一致（自定义维度集，N/A）」`ok=True`。
+  现口径：**rubric SSOT 解析失败 ⇒ 4.14f 判 FAIL**（判据失效 ≠ 通过）；
+  合法自定义维度集（六维 profile / `--rubric`）⇒ 仍 N/A 放行，与 `score_quality.py`
+  主流程（对同一情况 `exit 2`）口径对齐。
+- **P0 `score_quality.load_default_rubric` 解析器脆条件**（返 SSOT 校验能力）：
+  ① 表格格式漂移（`30%` → `30`）时静默返回空字典；② `## 2.` 标题改名时
+  `section = text` 落全文误匹配；③ 键集与权重和从不校验。
+  现改为 **`%` 可选 + §2 小节定位失败即抛 + 键集自检 + 权重和=100 自检**，
+  失败抛 `RubricError`（新增公开异常类）。取舍说明：`%` 丢失属装饰性漂移，
+  放宽正则后仍能正确解析并照常拦截权重篡改（不退化）；维度行缺失 / 权重和≠100 /
+  §2 定位失败属**真损坏** ⇒ fail-closed。
+- **P1 `check_gate_retrieval.py` 坏字节 ⇒ 覆盖率 100% 假绿**（门禁 2）：
+  `_retrieval_text` 用 `errors="ignore"` 静默丢弃非法字节，实测坏字节文件 →
+  「数据型行 0，带标签 0，覆盖率 100.0%」「年份样本 0，近10年 0，占比 100.0%」
+  → `ok=True exit=0`；1 正常 + 1 坏字节混合场景同样假绿。根因两层：
+  ① `errors='ignore'` 吞坏字节；② `cov = ... if lines else 1.0` 让 **0/0 恒真**
+  ⇒ 样本量为 0 反被判 100% 合格。现接入 `_common.read_text()` 三态契约
+  （`ReadError` → `exit 2`「判据没跑」）+ 样本量为 0 时判据**不成立 ⇒ FAIL**。
+- **P1 `test_manifest_sync.M10c` 正则盲区 ⇒ 6.7KB 体积漂移长期无人报警**：
+  旧正则 `主理人[^。\n]*?([0-9]+\.?[0-9]*)\s*KB` 限定「主理人」与数字之间**不能跨句号**，
+  而 README「…主理人糜编澜会先澄清需求（…）。…常驻核心 30.2KB」跨了一个句号
+  ⇒ 该行匹配不到 ⇒ 30.2KB（v2.14.0 旧值）与实测 36.9KB 的漂移**从未被门禁发现**。
+  现改为段落级匹配（含「常驻核心 N KB」独立句式），并订正 README 该处声明。
+- **P2 `contract_check._match_glob()` 零调用孤儿函数**（删除）：
+  全仓仅定义处命中、无 B9「公共 API 保留」裁决注释、包内无
+  `pyproject.toml`/`setup.py`/`entry_points` 暴露 ⇒ 无包外消费者路径。
+  按 D1/D2 先例删除。★同时订正 v2.20.4 CHANGELOG 里「`_match_glob` 仍有真实调用
+  （`:817/819/888`）」的错误记述——那三个行号是 `_norm_path` 的调用点，
+  `_match_glob` 自 v2.20.4 起已无调用点（唯一调用点 `:656` 在 eef8977 的
+  路径归一化重构中被内联为 `fnmatch.fnmatch` 直调）。
+- **P2 CI 步数声明漂移**（3 处）：实测真值 **31 步**（29 具名 `- name:` +
+  2 个无 name 的 `uses:` step），但 `.github/workflows/harness-gate.yml` 头注写
+  「30 个 step」、`check_doc_consistency.count_workflow_steps_per_job` docstring
+  写「真值是 30」、README 写「31 步」。三处口径不一。已统一为 31。
+  ★根因留痕：**D8 判据只扫 `.md`**（实测 `_iter_md` 命中 35 个文件、全为 `.md`），
+  ⇒ 扫不到 `.yml` 头注与 `.py` docstring ⇒ 这两处漂移不可能被门禁抓住。
+- **P2 `.gitignore` 未覆盖宿主运行时产物**：宿主 WorkBuddy MCP 在包根生成
+  `receipts/receipts.jsonl`（本会话 41 条调用签名日志，全部 `signed=false`——
+  `protect-mcp.key` 缺失）与 0 字节哨兵文件 `rubric`。二者与本项目资产无关，
+  入库会污染工作树并把宿主操作轨迹带进分发包。已加 ignore 规则。
+
+### Added
+- `tests/test_rubric_ssot_failclosed.py`（新文件，9 例）：rubric SSOT fail-closed
+  全链路回归——装饰性漂移仍正确解析 / 小数权重 fail-closed / 维度行缺失 fail-closed /
+  权重和≠100 fail-closed / §2 标题改名 fail-closed / 不可读文件 fail-closed /
+  **4.14f 在 rubric SSOT 失效时判 FAIL** / 4.14f 对篡改权重仍 FAIL（旧防线不退化）。
+  含「还原后字节级校验」断言，防止测试污染工作区。
+- `tests/test_check_gate_retrieval.py` +7 例：坏字节 / 坏字节 exit 码为 2 /
+  正常+坏字节混合 / 权限 000（且不抛裸 traceback）/ **0 数据型行 ⇒ FAIL** /
+  **0 年份样本 ⇒ FAIL** / 正常检索稿仍 PASS（防修复堵死好路径）。
+
+### Verified
+- 本地 `run_all.py` 全绿：10 机械门禁 + 静态契约 + pytest **553 passed / 3 skipped**
+  （collected 556，较 v2.20.6 的 537/540 新增 16 例）；pyflakes 零告警（rc=0）。
+- 性能基线复测：10 项机械门禁合计 **1.49s**（学科中立最慢 0.56s，本轮读端接入后
+  由 0.85s 降下来）；pytest 82.24s 占全流程 **98.2%** ⇒ 瓶颈在测试套件而非门禁。
+- 4.14f 端到端假绿复现与修复验证均在**沙箱副本**完成，`finally` 还原 + 字节校验 OK。
+
+#### 发布后补记（2026-12-02，不动版本号）
+
+> 以下为 **tag/Release 之后**的运维收尾与事实核对记录，不属于 `v2.20.7` 分发包内容
+> （沿用 `83aea7c` docs 类型后补先例，不升版本号、不打新 tag）。
+
+- **宿主 cache 同步 2.20.4 → 2.20.7**（发布链最后一环）：`my-experts` 是
+  `type: directory` + `autoUpdate: false` 的目录型 marketplace，**宿主不会自动同步源码到
+  安装态**，且宿主运行时实际加载的是 `plugins/cache/` 而非源码 ⇒ 源码改了/推了/tag 了，
+  专家团跑的仍是旧代码。本轮实测同步前 `install_state_check.py --pkg smart-textbook-team`
+  报 **DRIFT**（安装态 158 文件 / 缺 `tests/test_rubric_ssot_failclosed.py` / 22 项内容陈旧），
+  即 v2.20.5/2.20.6/2.20.7 三个版本的门禁修复在宿主侧**全部未生效**。同步做法沿用
+  v2.9.0「L4b 安装态同步」既有口径：`git archive v2.20.7`（只含已提交内容，不混入在制品）
+  → 按 `package_release.sh` 的分发排除口径清理（`04-test` / `docs/00_archive` /
+  `.harness-kb` / `.wiki-creator` / `__pycache__` / `.pytest_cache`）→ 写入
+  `cache/my-experts/smart-textbook-team/2.20.7/`（159 文件）→ 注册表 `installPath` /
+  `version` / `lastUpdated` 更新、**保留 `installedAt`** → 旧目录打 `.orphaned_at`
+  （宿主既有孤儿回收机制）。同步前注册表已备份至
+  `plugins/installed_plugins.20261202-123356-2.20.7-sync.json`。
+  同步后 `install_state_check.py` 报 **CONSISTENT（159 文件全一致）**。
+- 安装态冒烟（不只是「文件一致」，而是「跑起来真生效」）：① 破坏 rubric 维度键集后
+  `load_default_rubric()` 在安装态真实抛 `RubricError`（P0-1 fail-closed 生效）；
+  ② 坏字节检索稿 → `check_gate_retrieval.py` exit 2 并打中文诊断（P0-2 读端生效）；
+  ③ 0 数据行稿 → G2.1/G2.2 双 FAIL 且 detail 明示「判据不成立，不是 100% 合格」
+  （0/0 恒真假绿已堵）；④ 12 个关键模块导入 12/12 通过；
+  ⑤ 安装态 `tests/run_all.py` 全绿（556 collected / 553 passed / 3 skipped）。
+  验证后清理了跑测试产生的 `.pytest_cache`（安装态文件数回到 159，重新校验仍 CONSISTENT）。
+- **Release Latest 指针修正**：v2.20.5/v2.20.6 为事后补建，`gh release list` 的 `Latest`
+  标记曾误指 v2.20.5（GitHub 按创建时间而非版本号排序）⇒ 已 `gh release edit v2.20.7 --latest`
+  正位。
+- **工程陷阱留痕：docs-only 提交也会造成安装态漂移**。本条补记本身写进 `CHANGELOG.md`
+  之后，`install_state_check.py` 立即从 CONSISTENT 回到 DRIFT（1 项：`CHANGELOG.md`
+  内容陈旧）——因为 `CHANGELOG.md` **是分发资产**，源码侧一改、安装态就滞后。
+  ⇒ **正确顺序：安装态同步必须是「所有提交都落定之后」的最后一个动作**；任何在其后
+  的提交（含纯文档）都要重跑同步。本轮已按此顺序二次收敛（同步 HEAD 版 `CHANGELOG.md`
+  后复测 CONSISTENT / 159 文件全一致）。
+  ⇒ 反向推论（供后续排期参考）：`04-test/` 与 `.harness-kb/` 不在分发口径内，改动它们
+  **不会**造成安装态漂移；**只有分发包内的文件改动才会**。
+
 ## [2.20.7] — 2026-12-02 ★N3 复核闭环：4.14f 反伪造假绿 + 门禁 2 读端假绿 + 体积漂移盲区（三条真缺陷）
 
 > 管家节点指令：对「智能教材编写天团」做系统性诊断与复核（四项诊断任务 + 全库代码

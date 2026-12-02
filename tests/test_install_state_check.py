@@ -968,3 +968,53 @@ class TestGitIgnoredPaths:
         # 不得出现「被推断出来的目录前缀」
         assert 'packages/' not in got
         assert 'scripts/' not in got
+
+    def test_git_ignored_non_ascii_path_is_matched(self, work_root):
+        """★v2.20.8 负向回归：**非 ASCII（中文）文件名**的忽略路径必须能匹配上。
+
+        病灶（2026-12-02 同步 4 个自建包时在 vet-med 上实证）：
+            git 默认对含非 ASCII 字符的路径做 **引号包裹 + 八进制转义**：
+                "02-design/C1b_R18_\\345\\256\\236\\346\\226\\275\\350\\247\\204.md"
+            旧实现只 `line.strip().strip('"')` —— 引号去掉了，**转义没解码**
+            ⇒ 集合里存的是 `02-design/C1b_R18_\\345\\256\\236...`（字面反斜杠+数字），
+              而 collect_files 里的 rel 是真实 UTF-8 文件名 ⇒ **永不相等**
+            ⇒ 中文名的 git 忽略路径**全部漏排**，被误算成「安装态缺失」= 假漂移。
+
+        实证：vet-med 同步后报「缺失 3 项」，全部是 `02-design/` `03-code/` 下
+        中文名文件；`git check-ignore -v` 证明它们确实被 .gitignore 忽略。
+
+        本用例在**旧实现下必红**（旧解析命中=False），是新实现的判别性守护。
+        修复：改用 `git ... -z`（NUL 分隔、**不做任何转义/引号**）+
+        `split('\\0')` 解析，路径原样字节输出。
+        """
+        pkg = work_root / 'pkg'
+        self._make_git_repo(pkg, ['02-design/', '03-code/'])
+        cn = '02-design/C1b_R18_实施规格.md'
+        _write(pkg / '02-design' / 'C1b_R18_实施规格.md', 'spec')
+        _write(pkg / '03-code' / '任务F_病灶②_改动说明.md', 'note')
+
+        got = isc._git_ignored_paths(pkg)
+
+        assert cn in got, (
+            f'中文名忽略路径未被匹配（转义未解码）：{sorted(got)}')
+        assert '03-code/任务F_病灶②_改动说明.md' in got
+        # 反证：不得残留任何八进制转义形态
+        assert not any('\\3' in x for x in got), (
+            f'集合里残留八进制转义（解析未用 -z）：{sorted(got)}')
+
+    def test_non_ascii_ignored_file_not_reported_as_missing(self, work_root):
+        """★v2.20.8 端到端：中文名被忽略文件 ⇒ 不得报「安装态缺失」。
+
+        vet-med 现场的等价复现：源码侧有 `02-design/中文.md`（gitignore 忽略、
+        安装态没有）⇒ 旧实现报「缺失 1 项」，修复后应判 CONSISTENT。
+        """
+        make_plugins_root(work_root, src_files={'a.py': 'same'},
+                          cache_files={'a.py': 'same'})
+        src_dir = work_root / 'marketplaces' / 'my-experts' / 'plugins' / 'demo-pkg'
+        cache_dir = work_root / 'cache' / 'my-experts' / 'demo-pkg' / '1.0.0'
+        self._make_git_repo(src_dir, ['02-design/'], cache_dir=cache_dir)
+        _write(src_dir / '02-design' / 'C1b_R18_实施规格.md', 'spec')
+
+        r = run_cli('--plugins-root', str(work_root))
+        assert r.returncode == isc.EXIT_CONSISTENT, r.stdout + r.stderr
+        assert '安装态缺失' not in r.stdout, r.stdout + r.stderr

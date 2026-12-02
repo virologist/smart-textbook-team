@@ -199,13 +199,36 @@ def _git_ignored_paths(src_root: Path) -> set[str]:
         return cached
     out: set[str] = set()
     try:
+        # ★ v2.20.8（2026-12-02）：**必须加 `-z`**，否则非 ASCII 路径永远匹配不上。
+        #
+        # 病灶（同步 4 个自建包时在 vet-med 上实证）：
+        #   git 默认对含非 ASCII 字符的路径做 **引号包裹 + 八进制转义**：
+        #       "02-design/C1b_R18_\345\256\236\346\226\275\350\247\204\346\240\274.md"
+        #   旧实现只做 `line.strip().strip('"')` —— 引号去掉了，**转义没解码**
+        #   ⇒ 集合里存的是 `02-design/C1b_R18_\345\256\236...`（字面反斜杠+数字），
+        #   而 `collect_files` 里的 `rel` 是真实 UTF-8 文件名 ⇒ **永不相等**
+        #   ⇒ 中文名的 git 忽略路径**全部漏排**，被误算成「安装态缺失」。
+        #
+        # 实证（vet-med，2026-12-02）：
+        #   同步后报「缺失 3 项」，全部是 `02-design/` `03-code/` 下的中文名文件；
+        #   `git check-ignore -v` 证明它们**确实被 .gitignore:110/118 忽略**
+        #   ⇒ 本该排除，却因为转义没解码而漏排 = **假漂移**。
+        #   旧解析命中=False / `-z` 解析命中=True（同一文件，同一 repo）。
+        #
+        # 为什么用 `-z` 而不是手写八进制解码：
+        #   `-z` 是 git 官方「机器可读」输出模式——NUL 分隔且**不做任何转义/引号**，
+        #   路径原样字节输出。手写解码要处理 `\"` `\\` `\t` `\n` 等全套 C 转义 +
+        #   多字节 UTF-8 逐字节还原，容易漏；`-z` 一步到位且不依赖 locale。
+        #
+        # 兼容性：`-z` 与 `--full-name` 可同时使用（实测 git 2.x 全支持）；
+        #   唯一约束是**不能再用 splitlines()**（NUL 分隔，无换行）——必须 split('\0')。
         proc = subprocess.run(
             ['git', '-C', str(src_root), 'ls-files', '--others', '--ignored',
-             '--exclude-standard', '--full-name'],
+             '--exclude-standard', '--full-name', '-z'],
             capture_output=True, text=True, timeout=60)
         if proc.returncode == 0:
-            for line in proc.stdout.splitlines():
-                line = line.strip().strip('"')
+            # NUL 分隔：末尾会有一个空串，用 if line 过滤
+            for line in proc.stdout.split('\0'):
                 if not line:
                     continue
                 out.add(line.replace(os.sep, '/'))
