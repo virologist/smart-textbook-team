@@ -3,6 +3,120 @@
 All notable changes to **smart-textbook-team** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.20.9] — 2026-12-03 ★门禁 3.3 补执行体 + 门禁 1/2 接入 CI 与 run_all（P0-1 + P0-2）
+
+> 管家节点指令：按审计报告 §四 P0 清单，把 **P0-1（门禁 3.3 补机械执行体）与 P0-2
+> （门禁 1/2 纳入 CI 与 run_all）合并为一个版本**推进。
+> 团队编排：coder 实现 + tester 独立对抗验证（后者含独立复现短路缺陷、注入变红、
+> D8 非恒绿三项反证），主理人做事实核对与提版。
+
+### Fixed
+
+- **P0-1 门禁 3.3「角色团声明完整」零机械实现**（门禁 3 五项判据里唯一零实现者）：
+  新增 `scripts/check_gate_produce.py`（301 行），判据拆为 G3.3a–G3.3e：
+  frontmatter 含 `角色团:` 且非空列表 / 每项 `role_id` 存在且 kebab-case /
+  `role_name` 非空 / `examines` ≥1 项 / `examines` 元素均为非空字符串。
+  权威源逐条标注到行号（`SKILL.md:503` + `role-assembly.md` §4/§5/§7）。
+
+- **`scripts/stt.py` 的 `produce` 相位只派发 3.2，3.3 成「脚本存在但零执行点」**：
+  `gate --phase produce` 此前只 `return _run("count_net_words.py", ...)`。现串联
+  3.2 + 3.3 且**不短路**（前一门红了仍跑后一门，否则 writer 修完字数再撞角色团，
+  白多一轮返修）。这是本仓记载过的老病复发形态（`agent_ci_gate.py`「脚本存在 ≠ 生效」）。
+
+- **多门禁串联的 `or` 短路陷阱**：`rc = rc or _run(...)` 因 Python `or` 惰性求值，
+  rc 已为 1 时右侧根本不执行 ⇒ 后者永不运行，**且退出码仍正确**（单看 rc 查不出）。
+  改为与 `_run_consistency()` 同构的两行式（`c = _run(...)` → `rc = rc or c`）。
+  该陷阱由 tester 独立复现（改回一行式后 3.3 段只有标题、零正文），用例立红。
+
+- **三处注释事实性夸大（D-1）**：`harness-gate.yml:24` / `:1451`、`tests/run_all.py:118`
+  原写「3.1/3.2/3.4/3.5 都有脚本」。**该处经两轮订正才写准**（首轮仍误把
+  `build_manuscript.py` 列为 3.1/3.4 的承载者，由 tester 复验证伪）。最终准确口径：
+  - 按 **PRODUCE 闸口语义**，闸口后真跑的机械判据**只有 3.2**（`count_net_words.py`），
+    3.3 是唯一零机械执行体者；
+  - **3.1 的节内子集在 `assemble_sections.py`**（行级标签完整率，不过 exit 1 拒拼——
+    `SKILL.md:522` 明示「工具化：assemble_sections.py 内置自检」）；
+  - **3.4 的编号连续判据在 `check_manuscript.py` 的 4.2a/4.2b/4.8**，挂在**门禁 4**
+    （proofread 相位跑），**PRODUCE 闸口不跑**；`assemble_sections` 只判图位**格式**；
+  - **`build_manuscript.py` 不判 3.1/3.4**——它只做图位↔代码块配对与 orphan 告警；
+    其中对 `[实]` 的计数属**门禁 4.12**（正文实标处 vs 溯源行数相等）的辅助；
+  - **3.1（整章级）/ 3.4（闸口级）至今无机械执行体**（见下轮待办 R-11）；
+  - 3.5 为人工判据（`SKILL.md:597`：未提供可判定条目则自动 N/A，不阻塞）。
+
+- **主理人 SSOT 映射表与命令示例漏 3.3（D-2）**：`team-lead.md:362` 自称
+  「门禁相位映射（SSOT）」却只写 `produce→count_net_words.py(门禁3.2)`；
+  `:351-359` 命令示例块虽 design / retrieve / proofread / cross / consistency 齐全，
+  **唯独没有 produce** ⇒ 照表直调或照示例操作都会静默漏判 3.3。两处均已补，
+  并加一句「若绕过 `stt.py` 直调脚本，必须两条都跑，只跑 3.2 会静默漏判 3.3」。
+
+### Added
+
+- `scripts/check_gate_produce.py`（新，301 行）：`check(path)->dict` + `main()` +
+  `--json`，退出码 0 全 PASS / 1 存在 FAIL / 2 输入缺失或判据失效。
+  **fail-closed 三条**：PyYAML 不可用 ⇒ exit 2（不静默跳过）、YAML 语法错误 ⇒ exit 2、
+  读不出（权限 / 非 UTF-8）⇒ exit 2；**无 frontmatter ⇒ exit 1**（内容不合规，
+  非判据失效）。读端走 `_common.read_text()` 三态契约，不用 `errors="ignore"`。
+- `tests/test_check_gate_produce.py`（新，503 行，**21 用例**）：判据双向 + API 契约 +
+  PyYAML 缺失路径。
+- **CI 新增 3 个双向 step**（`harness-gate.yml`）：门禁1 / 门禁2 / 门禁3.3，
+  每个都跑「正例 PASS + 负例 FAIL」，fixture 用 heredoc 在 `/tmp` 内联生成，
+  不新增仓库文件。
+- `tests/run_all.py` STEPS **11 → 14 项**（新增门禁1 / 门禁2 / 门禁3.3，
+  fixture 用 `tempfile` 运行期生成 + `atexit` 清理）。
+- `tests/test_stt_cli.py` **+4 用例**：produce 相位正例、3.3 负例、**3.2 负例
+  （证明 3.3 仍被执行、不短路）**、缺参 rc=2。
+- `scripts/stt.py` 的 `_run()` 加 `sys.stdout/stderr.flush()`：不加时「`=== 脚本名 ===`」
+  段标题在管道/CI 日志下被块缓冲甩到子进程输出**之后**，多门禁串联读起来像
+  「报错归属错段」。修在 `_run()` 单点，`consistency` 相位的 4 段标题同时受益。
+- `scripts/stt.py` 的 `cmd_env()` 增 `check_gate_produce` 存在性诊断行：3.3 成为
+  produce 执行点后，安装态裁剪应在 `stt env` 就看见「缺失」，而非等 `gate --phase produce` 拿 rc=3。
+
+### Verified
+
+- **主理人事实核对**（独立于成员自报）：
+  - 误伤 4/4 全 rc=0（单角色 / examines 仅 1 项 / `vet-3d-designer` 含数字 / 块状 examines）
+  - 漏判 7/7 全 rc=1 且**命中判据精准对应**（`examines:[""]`→只 G3.3e；
+    `role_id:a_b`→只 G3.3b；`role_name:"   "`→只 G3.3c；两角色只有第 2 个坏→只 G3.3b；
+    `[null]`/`[123]`→只 G3.3e；`角色团:"字符串"`→G3.3a+b–e「判据不成立」）
+  - fail-closed 3/3 全 rc=2（YAML 畸形 / 文件不存在 / chmod 000）
+  - `stt gate --phase produce` 三组合：3.2 败时 3.3 **仍执行**（两段 `===` 都在）
+  - CI 三个新 step 的 `run:` 原样抽出 bash 实跑，rc=0 且双向断言成立
+  - `run_all --fast` **14 项全绿**；`check_doc_consistency` **8/8**（D8 绿）；
+    `check_redlane_registry` R1–R6 全 PASS
+  - **D8 非恒绿反证**：副本内把 README 34→35 步，D8 立即报红 rc=1
+- **tester 独立对抗验证**（`04-test` 之外另存 `.harness-kb/04-test/测试报告.md`）：
+  - 误伤 **9/9** rc=0（含 CRLF、frontmatter 闭合在 EOF、额外键并存等主理人未覆盖的边界）
+  - 漏判 **26/26** rc=1 且命中对应判据（含 `role_id` 首尾连字符、中文泛名、大写）
+  - fail-closed **7 类**全 rc=2（畸形 YAML / 制表符 / 非 UTF-8 / 不存在 / 目录 /
+    **chmod 000** / latin-1）
+  - **独立复现短路**：副本改回 `rc = rc or _run(...)` → 3.3 段只有标题零正文，
+    拿编码者用例打过去立红；再改成「只跑 3.2」→ 3 例立红
+  - **注入变红**：三个门禁脚本分别注入 exit 1 → run_all 对应项逐条变红（非空壳）；
+    把 3.3 换成恒绿空壳 → CI 该 step 立红
+  - `pytest -q` = **580 passed / 3 skipped**（583 collected 自洽）；
+    `pyflakes scripts/ tests/` 干净
+  - tester 另判：`test_doc_consistency.py` 的 D8 常量 31/10/11→34/13/14 是
+    **适配真实变化而非迎合代码**（决定性检验：副本内把 D8 口径改成 `len(STEPS)` 后
+    3 例立红 ⇒ 实现一坏就红，测试性质未变）
+- README 体积声明精确化：主理人 MD 实测 `38254 B = 37.36KB` ⇒ README 两处由
+  「36.9KB（v2.19.0 实测）」改为「**37.4KB（v2.20.9 实测）**」，
+  `test_manifest_sync` M10c 33/33 绿。
+
+### 下轮待办（本轮**未做**，诚实登记，不装成已解决）
+
+| 编号 | 事项 | 性质 |
+|---|---|---|
+| R-3 | `rc = rc or c` 保留**首个**非零码：3.2=1 且 3.3=2 时最终 rc=1，把「判据未执行」标成「内容不合规」 | 与既有 `_run_consistency` 同范式，改动需全局裁决 |
+| R-6 | `run_all --fast` 三个新步只做正向冒烟：脚本退化成恒绿空壳时 run_all 仍全绿（CI 有双向断言可兜底） | 加固，建议各补一条负向夹具 |
+| R-7 | `chmod 000` 的 rc=2 有 tester 实测但**仓内无用例** | PK-TEST-01 口子 |
+| R-8 | `SKILL.md:503` 的 3.3 行未登记执行体脚本名（3.1 行同样不写，为保持表格口径一致） | 待裁决 |
+| R-9 | `stt.py env` 新增诊断行无用例 | 小缺口 |
+| R-10 | 「role_id 取自 `role-assembly.md`」这半句无机械实现（脚本只判形态，未声明该边界） | 口径声明缺口 |
+| **R-11** ★ | **门禁 3 的 3.1（整章级）与 3.4（PRODUCE 闸口级）至今无机械执行体**——PRODUCE 闸口实际只跑 3.2 + 3.3 两项。3.1 只有 `assemble_sections` 的**节级**完整率、3.4 只有 `check_manuscript` 挂**门禁 4** 的整稿判据 | **本轮新识别的能力缺口**（由 D-1 措辞订正过程暴露）；建议下轮按 P0-1 同一范式补 `check_gate_produce.py` 的 3.1/3.4 判据 |
+| — | 口径张力：`role-assembly.md` §2 标题为「角色团**最小构成（3 视角**，可扩展）」，而 3.3 判「1 个角色即 PASS」（与 `SKILL.md:503` 一致） | 建议 §2 或脚本补一句「角色数下限不属 3.3 判据」 |
+
+> 已确认**无**「声明有执行无」的残留：tester 全仓执行点盘点，除上表 R-8 属声明滞后外，
+> 各相位「声明的执行体」与「实际派发」一致。
+
 ## [2.20.8] — 2026-12-02 ★非 ASCII 路径忽略失效：中文名被忽略文件被误报「安装态缺失」（真缺陷）
 
 > 管家节点指令：按 v2.20.7 的同一口径，逐个同步其余 4 个自建包

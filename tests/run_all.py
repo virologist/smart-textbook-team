@@ -6,7 +6,8 @@ run_all.py — 本地全量回归统一入口
 本地覆盖：① pytest tests/ 全量（独立 --basetemp，并校验「收集数 == passed+skipped」，
           防漏收新测试却报全绿）② 静态契约评测（计分项数以评测器输出为准）
           ③ 机械门禁（步数以本文件 STEPS 列表为准，静态契约步计入 ②）：
-          相位/文档/中立/挂载/引用/链接核验/用例/frontmatter/红道登记/清单同步
+          相位/文档/中立/挂载/引用/链接核验/用例/frontmatter/红道登记/清单同步/
+          门禁1/门禁2/门禁3.3（v2.20.9 接入，夹具运行期生成）
 
 判据集说明（诚实声明）：CI harness-gate.yml 另有大量端到端 step，且只单跑少数
 pytest 文件（具体以 workflow 实际引用为准）；本文件与 CI 判据集**不完全同源**
@@ -18,13 +19,87 @@ pytest 文件（具体以 workflow 实际引用为准）；本文件与 CI 判�
 from __future__ import annotations
 
 import argparse
+import atexit
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+
+
+def _build_gate_fixtures() -> dict:
+    """为门禁 1 / 2 / 3.3 生成确定性夹具（落临时目录，运行期重建）。
+
+    ★为何不入库固定样例（三条理由，都是踩过的坑）：
+      ① 本仓当前**没有任何 draft / 检索稿样例**入库——新增样例会被「学科中立 /
+         静态契约 / 链接核验」等全仓扫描类门禁扫到（绝对路径、学科词、角色团字段
+         都会引入误报）；
+      ② 门禁 2 的时效性判据（近 10 年占比 ≥80%）依赖**运行年**，写死年份会在
+         若干年后自然过期变红（时间炸弹）；
+      ③ 夹具内含 `---` frontmatter 与 markdown 表格，放在仓库里也容易被
+         「md 链接核验」当成真文档解析。
+    故一律 tempfile 生成 + atexit 清理，跨机器/跨次运行结果一致。
+
+    注：本文件各 step 只做**正向冒烟**（命令能跑通且判 PASS）；每个门禁的
+    「负例必须红」由 `tests/test_check_gate_*.py` 与 CI 对应 step 双向实证，
+    不在此重复（避免同一断言两处维护而漂移）。
+    """
+    d = Path(tempfile.mkdtemp(prefix="stt-runall-gates-"))
+    atexit.register(shutil.rmtree, d, ignore_errors=True)
+
+    # 门禁 1：知识域 + 时数 + 知识块锚点（check_gate_design.py G1.1–G1.3）
+    (d / "chapter_design.md").write_text(
+        "# 章节设计 ch01\n\n"
+        "## 知识域（scope）\n"
+        "禽流感病原学、流行病学、防控技术\n\n"
+        "## 教学时数\n"
+        "时数：4\n\n"
+        "## 知识块锚点\n"
+        "| 知识块 | 要点 |\n"
+        "| --- | --- |\n"
+        "| 病原 | AIV 分型 |\n",
+        encoding="utf-8")
+
+    # 门禁 2：数据型行全带标签 + 年份取运行年（避免时效性判据过期）
+    year = int(__import__("datetime").date.today().year)
+    rd = d / "retrieval"
+    rd.mkdir()
+    (rd / "RETRIEVED.md").write_text(
+        "# 检索产物\n\n"
+        f"AIV H5N1 在 {year} 年发病率上升 [实]。\n"
+        f"{year - 1} 年病死率为 30% [实]。\n"
+        f"{year - 2} 年免疫程序覆盖率为 80% [估]。\n",
+        encoding="utf-8")
+
+    # 门禁 3.3：draft frontmatter 含三角色角色团（role_id/role_name/examines 齐全）
+    (d / "draft.md").write_text(
+        "---\n"
+        "教材名: 夹具教材\n"
+        "章节号: ch01\n"
+        "角色团:\n"
+        "  - role_id: poultry-pathologist-vet\n"
+        "    role_name: 禽病学领域专家\n"
+        "    examines: [术语精确性, 因果链完整性, 鉴别点充分性]\n"
+        "  - role_id: textbook-senior-editor\n"
+        "    role_name: 教材资深编辑\n"
+        "    examines: [术语一致性, 引用格式]\n"
+        "  - role_id: vocational-edu-adapter\n"
+        "    role_name: 学段适配\n"
+        "    examines: [学段可消化性]\n"
+        "---\n\n"
+        "# 第1章 夹具正文\n",
+        encoding="utf-8")
+
+    return {"design": str(d / "chapter_design.md"),
+            "retrieval": str(rd),
+            "draft": str(d / "draft.md")}
+
+
+_GATE_FIX = _build_gate_fixtures()
+
 STEPS = [
     ("相位一致", [sys.executable, "scripts/check_phase_consistency.py", "--root", str(REPO)]),
     ("文档一致", [sys.executable, "scripts/check_doc_consistency.py", "--root", str(REPO)]),
@@ -40,6 +115,27 @@ STEPS = [
     # CI 红再现」，但漏收 test_manifest_sync.py，结果 team-lead.md 增容后 README 的
     # KB 声明漂移，本地 run_all 全绿、CI M10c 红——正是本文件承诺要防的事故。
     ("清单同步", [sys.executable, "tests/test_manifest_sync.py"]),
+    # 门禁 1 / 2 / 3.3（v2.20.9 接入）：
+    #   · 门禁 1 / 2 的脚本早已存在，但此前只被 pytest 间接覆盖——本入口与 CI
+    #     都没有独立 step ⇒ 脚本坏了要等有人跑 pytest 才知道；
+    #   · 门禁 3.3 此前**没有执行体**（本次新增 check_gate_produce.py）。
+    # 3.3 是门禁 3 五项判据里唯一零机械执行体的一项。准确口径（2026-12-03 两轮实测
+    # 订正，勿写成「其余四项都有脚本」，也别写成「3.1/3.4 在 assemble_sections /
+    # build_manuscript / check_manuscript 内」）：按 PRODUCE 闸口语义，闸口后真跑的
+    # 机械判据只有 3.2（count_net_words.py）；3.1 的节内子集在 assemble_sections.py
+    # （行级标签完整率）；3.4 的编号连续判据在 check_manuscript.py 的 4.2a/4.2b/4.8
+    # （挂在**门禁 4**，assemble_sections 只判图位格式）⇒ 3.4 在闸口不跑；
+    # build_manuscript.py 不判 3.1/3.4（只做图位↔代码块配对与 orphan 告警）；
+    # 3.1（整章级）/3.4（闸口级）至今无机械执行体（无整章级独立 linter）；
+    # 3.5 为人工判据（未提供可判定条目则自动 N/A，不阻塞）。
+    # 夹具来自 _build_gate_fixtures()（tempfile，运行期生成；不入库样例）。
+    ("门禁1", [sys.executable, "scripts/check_gate_design.py",
+               "--design", _GATE_FIX["design"]]),
+    ("门禁2", [sys.executable, "scripts/check_gate_retrieval.py",
+               "--design", _GATE_FIX["design"],
+               "--retrieval-dir", _GATE_FIX["retrieval"]]),
+    ("门禁3.3", [sys.executable, "scripts/check_gate_produce.py",
+                 "--draft", _GATE_FIX["draft"]]),
     ("静态契约", [sys.executable, "tests/test_smart_textbook_team.py"]),
 ]
 

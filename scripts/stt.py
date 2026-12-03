@@ -12,6 +12,8 @@ stt.py — 智能教材编写天团 统一 CLI 入口（改造批次，2026-11-1
   stt gate  --phase <P> ...        按相位调用对应门禁脚本
                                    支持：design / retrieve / produce /
                                          proofread / cross / consistency
+                                   produce 相位含**两条**判据：门禁 3.2（净字数 ±5%）
+                                   + 门禁 3.3（角色团声明完整），串联执行不短路
   stt spawn --member <id> ...      封装 assemble_spawn_prompt.py（成员人设注入）
   stt net-words --target <n> <f>   封装 count_net_words.py（门禁 3.2）
   stt verify [--root <pkg>]        跑 4 项静态一致性检查（doc/phase/frontmatter/红道登记）
@@ -26,6 +28,7 @@ stt.py — 智能教材编写天团 统一 CLI 入口（改造批次，2026-11-1
 用法示例：
   python3 "$EXPERT_DIR/scripts/stt.py" env
   python3 scripts/stt.py gate --phase design --work-root "$WORK_ROOT" --chapter ch01
+  python3 scripts/stt.py gate --phase produce --target 12000 --file 章节/ch01/draft.md
   python3 scripts/stt.py gate --phase proofread --work-root "$WORK_ROOT" --chapter ch01 --strict
   python3 scripts/stt.py spawn --member subject-writer --task-id ch01-PRODUCE-R1 \
       --task-file 章节/ch01/task_pkg.md --run-dir 运行态/.harness-runs/ch01-PRODUCE-R1 --check-task-package
@@ -57,6 +60,12 @@ def _run(script: str, args: list[str], expert_dir: str | None = None) -> int:
     R-B5（2026-11-23 复测）：被调脚本缺失（安装态被裁剪/宿主 cache 不完整）时
     原先报解释器原话「can't open file ...」，定位成本高。现前置存在性检查，
     给中文诊断 + 独立退出码 3（与 0/1/2 业务码区分）。
+
+    ★v2.20.9 flush（单点修，非逐处）：父进程的 print 在**管道/CI 日志**下是块
+    缓冲，而子进程的 stdout 直接写管道 ⇒ 不 flush 时「=== 脚本名 ===」段标题
+    会**排在子进程输出之后**，多门禁串联（produce 的 3.2+3.3、consistency 的
+    4 个检查器）读起来像「报错归属错段」。在派发前统一 flush 一次，
+    所有调用点同时受益（不在每个 print 上各加一处 flush，避免漏点）。
     """
     path = _script(script)
     if not os.path.isfile(path):
@@ -67,6 +76,8 @@ def _run(script: str, args: list[str], expert_dir: str | None = None) -> int:
     env = dict(os.environ)
     if expert_dir:
         env["EXPERT_DIR"] = expert_dir
+    sys.stdout.flush()
+    sys.stderr.flush()
     return subprocess.call(cmd, env=env)
 
 
@@ -77,7 +88,8 @@ def _chapter_dir(work_root: str, chapter: str) -> str:
 # ── 各相位门禁的脚本映射（SSOT：team-lead 全局路径约定 + pipeline 门禁定义）──
 # design   → check_gate_design.py    （门禁 1：知识域均有检索计划 / 时数≥1 / 含知识块锚点）
 # retrieve → check_gate_retrieval.py （门禁 2：覆盖率/冲突率/时效性）
-# produce  → count_net_words.py      （门禁 3.2：净字数 ±5%）
+# produce  → count_net_words.py + check_gate_produce.py
+#            （门禁 3.2 净字数 ±5% / 门禁 3.3 角色团声明完整，两条串联执行）
 # proofread→ check_manuscript.py     （门禁 4：书稿交付校验 --strict）
 # cross    → check_cross_chapter.py  （跨章 6 项）
 # consistency → 静态契约 + 相位 + skill frontmatter + 红道登记（聚合）
@@ -90,6 +102,9 @@ def cmd_env(args: argparse.Namespace) -> int:
     print(f"assemble_spawn_prompt: {'存在' if os.path.isfile(_script('assemble_spawn_prompt.py')) else '缺失'}")
     print(f"check_gate_design    : {'存在' if os.path.isfile(_script('check_gate_design.py')) else '缺失'}")
     print(f"check_gate_retrieval : {'存在' if os.path.isfile(_script('check_gate_retrieval.py')) else '缺失'}")
+    # v2.20.9：produce 相位新增 3.3 执行体 ⇒ 安装态裁剪时先在此看见「缺失」，
+    # 而不是等到 gate --phase produce 拿到 rc=3 才发现（诊断提前一步）
+    print(f"check_gate_produce   : {'存在' if os.path.isfile(_script('check_gate_produce.py')) else '缺失'}")
     print(f"check_redlane_registry: {'存在' if os.path.isfile(_script('check_redlane_registry.py')) else '缺失'}")
     return 0
 
@@ -136,7 +151,26 @@ def cmd_gate(args: argparse.Namespace) -> int:
         if not args.target or not args.file:
             sys.stderr.write("[gate:produce] 需要 --target <目标字数> 与 --file <draft.md>\n")
             return 2
-        return _run("count_net_words.py", ["--target", str(args.target), args.file])
+        # ★v2.20.9：produce 相位是**两条**判据——3.2 净字数 ±5% 与 3.3 角色团声明完整。
+        #   此前只派发 count_net_words.py（3.2），check_gate_produce.py 虽已存在、
+        #   虽已接入 CI 与 run_all，但**真实流水线主入口不校验 3.3** ⇒ 脚本等于
+        #   没生效。这正是本仓记载过的老病（CHANGELOG：agent_ci_gate.py「脚本存在
+        #   但零执行点」；同源判据「只有测试引用、无生产执行点」）。
+        #   串联而非短路（与同文件 _run_consistency() 同范式）：
+        #   前一条红了仍跑后一条，否则 writer 修完字数再撞角色团，白多一轮返修。
+        #   ⚠️ 必须写成「先调用 _run 存 c，再 rc = rc or c」两行——
+        #   写成 `rc = rc or _run(...)` 会命中 Python `or` 的**短路求值**：
+        #   rc 已为 1 时右侧 _run 根本不执行 ⇒ 3.3 永远不在 3.2 失败时运行，
+        #   正是本条改动要消灭的「脚本存在但没生效」。本轮已用
+        #   test_stt_gate_produce_32_fail_still_runs_33 卡住该缺陷。
+        rc = 0
+        print("\n=== count_net_words.py（门禁 3.2 净字数 ±5%）===")
+        c = _run("count_net_words.py", ["--target", str(args.target), args.file])
+        rc = rc or c
+        print("\n=== check_gate_produce.py（门禁 3.3 角色团声明完整）===")
+        c = _run("check_gate_produce.py", ["--draft", args.file])
+        rc = rc or c
+        return rc
 
     if phase in ("proofread", "deliver"):
         if not work_root or not chapter:

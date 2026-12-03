@@ -351,6 +351,7 @@ python3 scripts/contract_check.py --work-root "$WORK_ROOT" --member quality-exam
 python3 "$EXPERT_DIR/scripts/stt.py" env                                       # 诊断：打印包根与关键路径
 python3 "$EXPERT_DIR/scripts/stt.py" gate --phase design    --work-root "$WORK_ROOT" --chapter ch01   # 门禁 1
 python3 "$EXPERT_DIR/scripts/stt.py" gate --phase retrieve  --work-root "$WORK_ROOT" --chapter ch01   # 门禁 2
+python3 "$EXPERT_DIR/scripts/stt.py" gate --phase produce   --target <目标字数> --file <draft.md>   # 门禁 3.2 净字数 ±5% + 门禁 3.3 角色团声明完整（串联不短路）
 python3 "$EXPERT_DIR/scripts/stt.py" gate --phase proofread --work-root "$WORK_ROOT" --chapter ch01 --strict  # 门禁 4
 python3 "$EXPERT_DIR/scripts/stt.py" gate --phase cross     --work-root "$WORK_ROOT" --affected-from ch01 --strict  # 跨章
 python3 "$EXPERT_DIR/scripts/stt.py" gate --phase consistency --root .   # 静态契约聚合
@@ -358,7 +359,7 @@ python3 "$EXPERT_DIR/scripts/stt.py" spawn --member <id> --task-id <id> --task-f
 python3 "$EXPERT_DIR/scripts/stt.py" verify --root .   # 全量静态契约 + 门禁一致性 + 红道登记
 ```
 
-门禁相位映射（SSOT：本文件全局路径约定 + pipeline 门禁定义）：`design→check_gate_design.py` / `retrieve→check_gate_retrieval.py` / `produce→count_net_words.py(门禁3.2)` / `proofread→check_manuscript.py` / `cross→check_cross_chapter.py` / `consistency→静态契约聚合`。门禁 1/2 此前为主理人 AI 判定、无确定性检查，现已固化为 linter（语义判据仍留人工）。
+门禁相位映射（SSOT：本文件全局路径约定 + pipeline 门禁定义）：`design→check_gate_design.py` / `retrieve→check_gate_retrieval.py` / `produce→count_net_words.py(门禁3.2) + check_gate_produce.py(门禁3.3)` / `proofread→check_manuscript.py` / `cross→check_cross_chapter.py` / `consistency→静态契约聚合`。门禁 1/2 此前为主理人 AI 判定、无确定性检查，现已固化为 linter（语义判据仍留人工）。**produce 相位含两条判据（3.2 净字数 ±5% + 3.3 角色团声明完整），`stt.py gate --phase produce` 已串联两者且不短路**——若绕过 stt.py 直调脚本，必须两条都跑，只跑 3.2 会静默漏判 3.3。
 
 ## 成员人设注入协议（P0 强制 · v2.1 落地）
 

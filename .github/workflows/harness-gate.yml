@@ -20,9 +20,20 @@ name: harness-gate
 #   8) 相位一致性门禁         PHASE_ORDER 唯一权威，文档只许引用不许复述（ADR-04，2026-11-01）
 #   9) 协议组件评测门禁       protocol_eval.py 总分 >= 0.80 + 每组件 >= 0.80（R1，2026-11-05）
 #                          —— 闭环末环「评测回归」的执行体；此前只存在于文档文字、零实现
-#  （以上 9 项为门禁**族**，实际展开为 31 个 step —— 族与 step 是多对一关系）
-#      ★2026-12-02 实测订正：原写「30 个 step」，实测真值为 31
-#        （29 个具名 `- name:` step + 2 个无 name 的 `uses:` step：
+#  （以上 9 项为门禁**族**，实际展开为 34 个 step —— 族与 step 是多对一关系）
+#      ★v2.20.9：新增「门禁1 / 门禁2 / 门禁3.3」三个双向 step（接线既有脚本 +
+#        补 3.3 执行体）。准确口径（2026-12-03 两轮实测订正，勿再写成「其余四项
+#        都有脚本」）：按 **PRODUCE 闸口语义**，闸口后真跑的机械判据只有 3.2
+#        （count_net_words.py），3.3 是**唯一零机械执行体**者。其余判据的局部实现
+#        **都不在闸口级**——3.1 的节内子集在 assemble_sections.py（行级标签完整率）；
+#        3.4 的编号连续判据在 check_manuscript.py 的 4.2a/4.2b/4.8（挂在**门禁 4**，
+#        assemble_sections 只判图位**格式**）；build_manuscript.py **不判** 3.1/3.4
+#        （只做图位↔代码块配对与 orphan 告警）；3.1（整章级）/3.4（闸口级）至今
+#        **无机械执行体**（即无整章级独立 linter；`ls scripts/check_gate_*.py` 实测仅 design /
+#        produce / retrieval 三个）；3.5 为人工判据（SKILL.md:597 未提供可判定条目
+#        则自动 N/A，不阻塞）。
+#      ★2026-12-02 实测订正：原写「30 个 step」，当时实测真值为 31；v2.20.9 后为 34
+#        （32 个具名 `- name:` step + 2 个无 name 的 `uses:` step：
 #         actions/checkout@v5 与 actions/setup-python@v6）。
 #        计数口径 = check_doc_consistency.py 的 count_workflow_steps_per_job()
 #        （按 job 分块统计，与 yaml.safe_load 取值一致）。
@@ -1322,6 +1333,226 @@ jobs:
           fi
           echo "[OK] 负向③：5.1 拦截字数偏离"
           echo "[OK] 三章成书端到端正负双向全部通过"
+
+      # 门禁 1 独立 step（v2.20.9 接线）：判据 SSOT = skills/textbook-pipeline-workflow/SKILL.md
+      # 「检索门禁」节 + scripts/check_gate_design.py（G1.1 knowledge_scope 非空 /
+      # G1.2 时数 ≥1 / G1.3 知识块锚区块）。此前该脚本**只被 pytest 间接覆盖**，
+      # 不是独立 CI 门禁 step ⇒ 脚本坏了要等有人跑 pytest 才知道。现直连。
+      # 量化标准（双向）：正例（知识域+时数+锚点齐全）rc=0 且三条判据均 [PASS]；
+      # 负例（删掉知识域小节）rc=1 且输出命中 [FAIL] G1.1。
+      - name: 门禁1 正负双向（教学设计完整性 G1.1–G1.3）
+        run: |
+          set -e
+          G1=/tmp/stt-gate1
+          rm -rf "$G1"; mkdir -p "$G1"
+          cat > "$G1/chapter_design.md" <<'MD'
+          # 章节设计 ch01
+
+          ## 知识域（scope）
+          禽流感病原学、流行病学、防控技术
+
+          ## 教学时数
+          时数：4
+
+          ## 知识块锚点
+          | 知识块 | 要点 |
+          | --- | --- |
+          | 病原 | AIV 分型 |
+          MD
+          # ① 正例：三类判据齐全 ⇒ rc=0 且 G1.1/G1.2/G1.3 全部 [PASS]
+          rc=0
+          python3 scripts/check_gate_design.py --design "$G1/chapter_design.md" > "$G1/pos.txt" 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::门禁1 正例被判失败（rc=$rc）"; cat "$G1/pos.txt"; exit 1
+          fi
+          for c in G1.1 G1.2 G1.3; do
+            grep -q "\[PASS\] $c" "$G1/pos.txt" || {
+              echo "::error::门禁1 正例 $c 未 PASS"; cat "$G1/pos.txt"; exit 1; }
+          done
+          echo "[OK] 门禁1 正例：G1.1/G1.2/G1.3 全 PASS"
+          # ② 负例：删掉「知识域」小节 ⇒ 必须 rc=1 且命中 [FAIL] G1.1
+          python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path("/tmp/stt-gate1/chapter_design.md")
+          t = p.read_text(encoding="utf-8")
+          bad = re.sub(r"## 知识域（scope）\n.*?\n\n", "", t, flags=re.S)
+          assert bad != t, "负例夹具未生效：知识域小节没删掉"
+          pathlib.Path("/tmp/stt-gate1/neg.md").write_text(bad, encoding="utf-8")
+          PY
+          rc=0
+          python3 scripts/check_gate_design.py --design "$G1/neg.md" > "$G1/neg.txt" 2>&1 || rc=$?
+          if [ "$rc" -ne 1 ]; then
+            echo "::error::门禁1 负向期望 rc=1，实得 rc=$rc（判据未拦截缺知识域）"; cat "$G1/neg.txt"; exit 1
+          fi
+          grep -q "\[FAIL\] G1.1" "$G1/neg.txt" || {
+            echo "::error::门禁1 负向未命中 G1.1"; cat "$G1/neg.txt"; exit 1; }
+          echo "[OK] 门禁1 负向：G1.1 拦截缺知识域"
+
+      # 门禁 2 独立 step（v2.20.9 接线）：判据 SSOT = pipeline SKILL「门禁 2」覆盖率/时效性
+      # + scripts/check_gate_retrieval.py（G2.1 标签覆盖率 / G2.2 近 10 年占比 / G2.3 WARN）。
+      # 量化标准（双向）：正例（数据行带标签 + 近 10 年年份）rc=0；
+      # 负例（检索稿 0 数据型行 ⇒ 样本量 0，判据不成立）rc=1 且 detail 含「判据不成立」。
+      # ⚠️ 年份用 $((date +%Y)) 动态生成，不写死——写死会在 10 年后自然过期变红（时间炸弹）。
+      - name: 门禁2 正负双向（检索质量 G2.1–G2.3）
+        run: |
+          set -e
+          G2=/tmp/stt-gate2
+          rm -rf "$G2"; mkdir -p "$G2/retrieval"
+          cat > "$G2/chapter_design.md" <<'MD'
+          # 章节设计 ch01
+
+          ## 知识域（scope）
+          禽流感病原学
+          MD
+          Y=$(date +%Y); Y1=$((Y - 1)); Y2=$((Y - 2))
+          cat > "$G2/retrieval/RETRIEVED.md" <<MD
+          # 检索产物
+
+          AIV H5N1 在 $Y 年发病率上升 [实]。
+          $Y1 年病死率为 30% [实]。
+          $Y2 年免疫程序覆盖率为 80% [估]。
+          MD
+          # ① 正例：3 行数据型陈述全带标签 + 全为近 10 年 ⇒ rc=0
+          rc=0
+          python3 scripts/check_gate_retrieval.py --design "$G2/chapter_design.md" \
+            --retrieval-dir "$G2/retrieval" > "$G2/pos.txt" 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::门禁2 正例被判失败（rc=$rc）"; cat "$G2/pos.txt"; exit 1
+          fi
+          grep -q "\[PASS\] G2.1" "$G2/pos.txt" && grep -q "\[PASS\] G2.2" "$G2/pos.txt" || {
+            echo "::error::门禁2 正例 G2.1/G2.2 未 PASS"; cat "$G2/pos.txt"; exit 1; }
+          echo "[OK] 门禁2 正例：G2.1/G2.2 全 PASS"
+          # ② 负例：检索稿只有叙述、0 数据型行 ⇒ 判据不成立（不是 100% 合格）⇒ rc=1
+          rm -rf "$G2/retrieval-empty"; mkdir -p "$G2/retrieval-empty"
+          cat > "$G2/retrieval-empty/RETRIEVED.md" <<'MD'
+          # 检索产物
+
+          本节仅有叙述性文字，没有任何数值型陈述。
+          MD
+          rc=0
+          python3 scripts/check_gate_retrieval.py --design "$G2/chapter_design.md" \
+            --retrieval-dir "$G2/retrieval-empty" > "$G2/neg.txt" 2>&1 || rc=$?
+          if [ "$rc" -ne 1 ]; then
+            echo "::error::门禁2 负向期望 rc=1，实得 rc=$rc（0 样本被判通过）"; cat "$G2/neg.txt"; exit 1
+          fi
+          grep -q "\[FAIL\] G2.1" "$G2/neg.txt" || {
+            echo "::error::门禁2 负向未命中 G2.1"; cat "$G2/neg.txt"; exit 1; }
+          grep -q "判据不成立" "$G2/neg.txt" || {
+            echo "::error::门禁2 负向 detail 未声明「判据不成立」"; cat "$G2/neg.txt"; exit 1; }
+          echo "[OK] 门禁2 负向：G2.1 判 0 样本「判据不成立」"
+          # ③ 输入缺失 ⇒ rc=2（判据没跑，不得伪装成 PASS）
+          rc=0
+          python3 scripts/check_gate_retrieval.py --design "$G2/chapter_design.md" \
+            --retrieval-dir "$G2/nope" > "$G2/err.txt" 2>&1 || rc=$?
+          if [ "$rc" -ne 2 ]; then
+            echo "::error::门禁2 输入缺失期望 rc=2，实得 rc=$rc"; cat "$G2/err.txt"; exit 1
+          fi
+          echo "[OK] 门禁2 输入缺失：rc=2"
+
+      # 门禁 3.3 独立 step（v2.20.9 新增执行体）：判据 SSOT =
+      # skills/textbook-pipeline-workflow/SKILL.md:503（draft frontmatter 含 `角色团:`，
+      # 每角色带 role_id(kebab-case) + role_name + examines≥1）+ references/role-assembly.md §5/§7。
+      # 此前 3.3 是门禁 3 五项判据里**唯一零机械执行体**的一项。准确口径（2026-12-03
+      # 两轮实测订正，勿再写成「3.1/3.2/3.4/3.5 都有脚本」，也别写「3.1/3.4 在
+      # assemble_sections/build_manuscript/check_manuscript 内」）：
+      #   · 按 PRODUCE 闸口语义，闸口后真跑的机械判据只有 3.2（count_net_words.py）；
+      #   · 3.1 的节内子集在 assemble_sections.py（行级标签完整率）；
+      #   · 3.4 的编号连续判据在 check_manuscript.py 的 4.2a/4.2b/4.8（挂在**门禁 4**，
+      #     assemble_sections 只判图位**格式**）⇒ 3.4 在 PRODUCE 闸口并不跑；
+      #   · build_manuscript.py **不判** 3.1/3.4（只做图位↔代码块配对与 orphan 告警）；
+      #   · 3.1（整章级）/3.4（闸口级）至今**无机械执行体**（无整章级独立 linter）；
+      #   · 3.5 为人工判据（SKILL.md:597：未提供可判定条目则自动 N/A，不阻塞）。
+      # 量化标准（双向）：正例（3 角色齐全）rc=0；负例（examines 全空 ⇒ §5 第 5 条 blocking）rc=1。
+      - name: 门禁3.3 正负双向（角色团声明完整 G3.3a–G3.3e）
+        run: |
+          set -e
+          G33=/tmp/stt-gate33
+          rm -rf "$G33"; mkdir -p "$G33"
+          python3 -c "import yaml" || {
+            echo "::error::PyYAML 缺失，G3.3 判据无法执行（判据未跑 ≠ 通过）"; exit 1; }
+          cat > "$G33/draft-good.md" <<'MD'
+          ---
+          教材名: 门禁夹具
+          章节号: ch01
+          角色团:
+            - role_id: poultry-pathologist-vet
+              role_name: 禽病学领域专家
+              examines: [术语精确性, 因果链完整性, 鉴别点充分性]
+            - role_id: textbook-senior-editor
+              role_name: 教材资深编辑
+              examines: [术语一致性, 引用格式]
+            - role_id: vocational-edu-adapter
+              role_name: 学段适配
+              examines: [学段可消化性]
+          ---
+
+          # 第1章 门禁夹具正文
+          MD
+          # ① 正例：三视角齐全 ⇒ rc=0 且五条判据全 [PASS]
+          rc=0
+          python3 scripts/check_gate_produce.py --draft "$G33/draft-good.md" > "$G33/pos.txt" 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::门禁3.3 正例被判失败（rc=$rc）"; cat "$G33/pos.txt"; exit 1
+          fi
+          for c in G3.3a G3.3b G3.3c G3.3d G3.3e; do
+            grep -q "\[PASS\] $c" "$G33/pos.txt" || {
+              echo "::error::门禁3.3 正例 $c 未 PASS"; cat "$G33/pos.txt"; exit 1; }
+          done
+          echo "[OK] 门禁3.3 正例：G3.3a–G3.3e 全 PASS"
+          # ② 负例①：examines 全空 ⇒ §5 第 5 条「全空 = 无效声明 → blocking」⇒ rc=1 + G3.3d
+          python3 - <<'PY'
+          import pathlib
+          t = pathlib.Path("/tmp/stt-gate33/draft-good.md").read_text(encoding="utf-8")
+          # 只把第一个角色的 examines 改成空列表，其余合法 ⇒ 精确命中 G3.3d
+          bad = t.replace("examines: [术语精确性, 因果链完整性, 鉴别点充分性]",
+                          "examines: []", 1)
+          assert bad != t, "负例夹具未生效：examines 没被改成空列表"
+          pathlib.Path("/tmp/stt-gate33/draft-neg-examines.md").write_text(bad, encoding="utf-8")
+          PY
+          rc=0
+          python3 scripts/check_gate_produce.py --draft "$G33/draft-neg-examines.md" > "$G33/neg.txt" 2>&1 || rc=$?
+          if [ "$rc" -ne 1 ]; then
+            echo "::error::门禁3.3 负向期望 rc=1，实得 rc=$rc（examines 全空未被拦）"; cat "$G33/neg.txt"; exit 1
+          fi
+          grep -q "\[FAIL\] G3.3d" "$G33/neg.txt" || {
+            echo "::error::门禁3.3 负向未命中 G3.3d"; cat "$G33/neg.txt"; exit 1; }
+          grep -q "无效声明" "$G33/neg.txt" || {
+            echo "::error::门禁3.3 负向 detail 未引用「全空 = 无效声明」口径"; cat "$G33/neg.txt"; exit 1; }
+          echo "[OK] 门禁3.3 负向①：G3.3d 拦截 examines 全空"
+          # ③ 负例②：role_id 带空格大写（非 kebab-case）⇒ rc=1 + G3.3b
+          python3 - <<'PY'
+          import pathlib
+          t = pathlib.Path("/tmp/stt-gate33/draft-good.md").read_text(encoding="utf-8")
+          bad = t.replace("role_id: textbook-senior-editor", 'role_id: "Textbook Editor"', 1)
+          assert bad != t, "负例夹具未生效：role_id 没被改成非 kebab 形态"
+          pathlib.Path("/tmp/stt-gate33/draft-neg-roleid.md").write_text(bad, encoding="utf-8")
+          PY
+          rc=0
+          python3 scripts/check_gate_produce.py --draft "$G33/draft-neg-roleid.md" > "$G33/neg2.txt" 2>&1 || rc=$?
+          if [ "$rc" -ne 1 ]; then
+            echo "::error::门禁3.3 负例②期望 rc=1，实得 rc=$rc"; cat "$G33/neg2.txt"; exit 1
+          fi
+          grep -q "\[FAIL\] G3.3b" "$G33/neg2.txt" || {
+            echo "::error::门禁3.3 负例②未命中 G3.3b"; cat "$G33/neg2.txt"; exit 1; }
+          echo "[OK] 门禁3.3 负向②：G3.3b 拦截非 kebab-case role_id"
+          # ④ 负例③：无 frontmatter ⇒ rc=1 + G3.3a（内容不合规，不是判据失效）
+          printf '# 只有正文\n\n没有 frontmatter。\n' > "$G33/draft-neg-nofm.md"
+          rc=0
+          python3 scripts/check_gate_produce.py --draft "$G33/draft-neg-nofm.md" > "$G33/neg3.txt" 2>&1 || rc=$?
+          if [ "$rc" -ne 1 ]; then
+            echo "::error::门禁3.3 负例③期望 rc=1，实得 rc=$rc"; cat "$G33/neg3.txt"; exit 1
+          fi
+          grep -q "\[FAIL\] G3.3a" "$G33/neg3.txt" || {
+            echo "::error::门禁3.3 负例③未命中 G3.3a"; cat "$G33/neg3.txt"; exit 1; }
+          echo "[OK] 门禁3.3 负向③：G3.3a 拦截无 frontmatter"
+          # ⑤ 判据依赖不可用 ⇒ rc=2（禁止静默跳过判据装成全过）
+          printf -- '---\n角色团: [unclosed\n---\n\n正文\n' > "$G33/draft-badyaml.md"
+          rc=0
+          python3 scripts/check_gate_produce.py --draft "$G33/draft-badyaml.md" > "$G33/err.txt" 2>&1 || rc=$?
+          if [ "$rc" -ne 2 ]; then
+            echo "::error::门禁3.3 YAML 畸形期望 rc=2，实得 rc=$rc"; cat "$G33/err.txt"; exit 1
+          fi
+          echo "[OK] 门禁3.3 畸形 YAML：rc=2（判据未执行 ≠ 通过）"
 
       # 同步义务: tests/test_smart_textbook_team.py 与 tb-writer 仓库副本保持同源
       # (SSOT 在包内, tb-writer 侧为评测适配器; 任一侧修改须同步另一侧)
