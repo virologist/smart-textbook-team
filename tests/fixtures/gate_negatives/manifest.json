@@ -1,0 +1,895 @@
+{
+  "schema": "gate-negatives/v1",
+  "purpose": "负向验证元护栏：真实病灶形态负控制 + 宽松形态不立红 + 共用生产谓词",
+  "guarded_test_files": [
+    "tests/test_read_endpoints.py",
+    "tests/test_stt_exit_code_merge.py",
+    "tests/test_cross_chapter_failclosed.py",
+    "tests/test_rubric_ssot_failclosed.py"
+  ],
+  "fixtures": [
+    {
+      "id": "fm_missing_version",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_skill_frontmatter",
+      "args": [
+        "--root",
+        "@FIXTURE@"
+      ],
+      "note": "frontmatter 缺必填字段 version",
+      "marker": "[F1]",
+      "probe": {
+        "name": "run",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "F1"
+        }
+      }
+    },
+    {
+      "id": "fm_invalid_semver",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_skill_frontmatter",
+      "args": [
+        "--root",
+        "@FIXTURE@"
+      ],
+      "note": "version 非合法 semver",
+      "marker": "[F1]",
+      "probe": {
+        "name": "run",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "F1"
+        }
+      }
+    },
+    {
+      "id": "fm_missing_description",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_skill_frontmatter",
+      "args": [
+        "--root",
+        "@FIXTURE@"
+      ],
+      "note": "frontmatter 缺必填字段 description",
+      "marker": "[F5]",
+      "probe": {
+        "name": "run",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "F5"
+        }
+      }
+    },
+    {
+      "id": "fm_name_mismatch",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_skill_frontmatter",
+      "args": [
+        "--root",
+        "@FIXTURE@"
+      ],
+      "note": "声明 name 与目录名不符",
+      "marker": "[F4]",
+      "probe": {
+        "name": "run",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "F4"
+        }
+      }
+    },
+    {
+      "id": "fm_changelog_mismatch",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_skill_frontmatter",
+      "args": [
+        "--root",
+        "@FIXTURE@"
+      ],
+      "note": "声明版本与实现记录不符",
+      "marker": "[F3]",
+      "probe": {
+        "name": "run",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "F3"
+        }
+      }
+    },
+    {
+      "id": "fm_bad_utf8",
+      "expect": "red",
+      "rc": 2,
+      "predicate": "check_skill_frontmatter",
+      "args": [
+        "--root",
+        "@FIXTURE@"
+      ],
+      "note": "坏 UTF-8 字节：判据未执行",
+      "marker": "读取失败（判据没跑",
+      "probe": {
+        "name": "run",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "ok": false,
+          "error_contains": "读取失败"
+        }
+      }
+    },
+    {
+      "id": "decl_missing_script",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_declaration",
+      "args": [
+        "--root",
+        "@FIXTURE@",
+        "--strict"
+      ],
+      "note": "声明的脚本不存在",
+      "marker": "scripts/ghost.py 不存在",
+      "probe": {
+        "name": "check_tool",
+        "args": [
+          "ghost.py",
+          "scripts/ghost.py 生成报告。",
+          "@SCRIPTS@"
+        ],
+        "expect": {
+          "reason_nonempty": true,
+          "reason_contains": "不存在"
+        }
+      }
+    },
+    {
+      "id": "decl_missing_capability_word",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_declaration",
+      "args": [
+        "--root",
+        "@FIXTURE@",
+        "--strict"
+      ],
+      "note": "声明能力词在实现中查无",
+      "marker": "查无能力词",
+      "probe": {
+        "name": "check_tool",
+        "args": [
+          "fake_tool.py",
+          "scripts/fake_tool.py 导出 PDF 报告。",
+          "@SCRIPTS@"
+        ],
+        "expect": {
+          "reason_nonempty": true,
+          "reason_contains": "查无能力词"
+        }
+      }
+    },
+    {
+      "id": "decl_empty_script",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_declaration",
+      "args": [
+        "--root",
+        "@FIXTURE@",
+        "--strict"
+      ],
+      "note": "声明的脚本是空壳（无 def）",
+      "marker": "无任何 def",
+      "probe": {
+        "name": "check_tool",
+        "args": [
+          "empty_tool.py",
+          "scripts/empty_tool.py 导出 PDF 报告。",
+          "@SCRIPTS@"
+        ],
+        "expect": {
+          "reason_nonempty": true,
+          "reason_contains": "无任何 def"
+        }
+      }
+    },
+    {
+      "id": "decl_missing_criterion_impl",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_declaration",
+      "args": [
+        "--root",
+        "@FIXTURE@",
+        "--strict"
+      ],
+      "note": "判据拦截声明无实现行",
+      "marker": "无 r.add",
+      "probe": {
+        "name": "check_criterion",
+        "args": [
+          "4.9",
+          "@SCRIPTS@"
+        ],
+        "expect": {
+          "reason_nonempty": true,
+          "reason_contains": "无 r.add"
+        }
+      }
+    },
+    {
+      "id": "decl_missing_flag",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_declaration",
+      "args": [
+        "--root",
+        "@FIXTURE@",
+        "--strict"
+      ],
+      "note": "声明的 flag 未在 argparse 注册",
+      "marker": "包内无脚本注册 --generate-magic",
+      "probe": {
+        "name": "check_flag",
+        "args": [
+          "--generate-magic",
+          "@SCRIPTS@"
+        ],
+        "expect": {
+          "reason_nonempty": true,
+          "reason_contains": "包内无脚本注册"
+        }
+      }
+    },
+    {
+      "id": "decl_bad_utf8",
+      "expect": "red",
+      "rc": 2,
+      "predicate": "check_declaration",
+      "args": [
+        "--root",
+        "@FIXTURE@",
+        "--strict"
+      ],
+      "note": "坏 UTF-8 字节：判据未执行",
+      "marker": "[check_declaration] 读取失败（判据未执行）",
+      "probe": {
+        "name": "read",
+        "args": [
+          "@FIXTURE@/README.md"
+        ],
+        "expect": {
+          "raises": "ReadError"
+        }
+      }
+    },
+    {
+      "id": "md_broken_link",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_md_links",
+      "args": [
+        "--pkg-root",
+        "@FIXTURE@"
+      ],
+      "note": "Markdown 链接断链",
+      "marker": "missing.md",
+      "probe": {
+        "name": "check_links",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "broken_min": 1
+        }
+      }
+    },
+    {
+      "id": "md_broken_backtick",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_md_links",
+      "args": [
+        "--pkg-root",
+        "@FIXTURE@"
+      ],
+      "note": "反引号包内路径断链",
+      "marker": "scripts/ghost.py",
+      "probe": {
+        "name": "check_links",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "broken_min": 1
+        }
+      }
+    },
+    {
+      "id": "md_unresolvable_placeholder",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_md_links",
+      "args": [
+        "--pkg-root",
+        "@FIXTURE@"
+      ],
+      "note": "占位符路径无可解析目录",
+      "marker": "占位符路径无可解析目录",
+      "probe": {
+        "name": "check_links",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "broken_min": 1
+        }
+      }
+    },
+    {
+      "id": "md_bad_utf8",
+      "expect": "red",
+      "rc": 2,
+      "predicate": "check_md_links",
+      "args": [
+        "--pkg-root",
+        "@FIXTURE@"
+      ],
+      "note": "坏 UTF-8 字节：判据未执行",
+      "marker": "[check_md_links] 读取失败（判据未执行）",
+      "probe": {
+        "name": "check_links",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "raises": "ReadError"
+        }
+      },
+      "fixture_path": "cases/md_bad_utf8",
+      "materialize": {
+        "source": "README.bad",
+        "target": "README.md"
+      }
+    },
+    {
+      "id": "xref_dead_section",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_cross_refs",
+      "args": [
+        "--root",
+        "@FIXTURE@"
+      ],
+      "note": "跨文件节名引用死链",
+      "marker": "不存在节",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "dead_min": 1
+        }
+      }
+    },
+    {
+      "id": "xref_dead_number",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_cross_refs",
+      "args": [
+        "--root",
+        "@FIXTURE@"
+      ],
+      "note": "跨文件编号引用死链",
+      "marker": "9.9",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "dead_min": 1
+        }
+      }
+    },
+    {
+      "id": "xref_missing_file",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_cross_refs",
+      "args": [
+        "--root",
+        "@FIXTURE@"
+      ],
+      "note": "被引 Skill 文件不存在",
+      "marker": "被引文件不存在",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "dead_min": 1
+        }
+      }
+    },
+    {
+      "id": "xref_bad_utf8",
+      "expect": "red",
+      "rc": 2,
+      "predicate": "check_cross_refs",
+      "args": [
+        "--root",
+        "@FIXTURE@"
+      ],
+      "note": "坏 UTF-8 字节：判据未执行",
+      "marker": "[check_cross_refs] 读取失败（判据未执行）",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "raises": "ReadError"
+        }
+      }
+    },
+    {
+      "id": "role_missing_团",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_gate_produce",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "缺 角色团 声明",
+      "marker": "[FAIL] G3.3a",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": false,
+          "exit": 1,
+          "fail_id": "G3.3a"
+        }
+      }
+    },
+    {
+      "id": "role_empty_团",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_gate_produce",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "角色团为空列表",
+      "marker": "[FAIL] G3.3a",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": false,
+          "exit": 1,
+          "fail_id": "G3.3a"
+        }
+      }
+    },
+    {
+      "id": "role_id_missing",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_gate_produce",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "角色缺 role_id",
+      "marker": "[FAIL] G3.3b",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": false,
+          "exit": 1,
+          "fail_id": "G3.3b"
+        }
+      }
+    },
+    {
+      "id": "role_id_uppercase",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_gate_produce",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "role_id 含空格与大写",
+      "marker": "[FAIL] G3.3b",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": false,
+          "exit": 1,
+          "fail_id": "G3.3b"
+        }
+      }
+    },
+    {
+      "id": "role_id_underscore",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_gate_produce",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "role_id 含下划线（禁）",
+      "marker": "[FAIL] G3.3b",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": false,
+          "exit": 1,
+          "fail_id": "G3.3b"
+        }
+      }
+    },
+    {
+      "id": "role_id_chinese",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_gate_produce",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "role_id 中英混排/中文泛名",
+      "marker": "[FAIL] G3.3b",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": false,
+          "exit": 1,
+          "fail_id": "G3.3b"
+        }
+      }
+    },
+    {
+      "id": "role_id_numeric",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_gate_produce",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "role_id 非字符串（YAML 整数）",
+      "marker": "[FAIL] G3.3b",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": false,
+          "exit": 1,
+          "fail_id": "G3.3b"
+        }
+      }
+    },
+    {
+      "id": "role_examines_empty",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_gate_produce",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "examines 全空 = 无效声明",
+      "marker": "[FAIL] G3.3d",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": false,
+          "exit": 1,
+          "fail_id": "G3.3d"
+        }
+      }
+    },
+    {
+      "id": "role_examines_blank",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_gate_produce",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "examines 元素为空串（项数蒙混）",
+      "marker": "[FAIL] G3.3e",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": false,
+          "exit": 1,
+          "fail_id": "G3.3e"
+        }
+      }
+    },
+    {
+      "id": "role_bad_utf8",
+      "expect": "red",
+      "rc": 2,
+      "predicate": "check_gate_produce",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "坏 UTF-8 字节：判据未执行",
+      "marker": "[check_gate_produce] draft 读取失败，判据未执行",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": false,
+          "exit": 2,
+          "error_contains": "读取失败"
+        }
+      }
+    },
+    {
+      "id": "fm_valid_minimal",
+      "expect": "green",
+      "rc": 0,
+      "predicate": "check_skill_frontmatter",
+      "args": [
+        "--root",
+        "@FIXTURE@"
+      ],
+      "note": "合法 frontmatter 的最小形态",
+      "probe": {
+        "name": "run",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "ok": true
+        }
+      }
+    },
+    {
+      "id": "role_valid_single",
+      "expect": "green",
+      "rc": 0,
+      "predicate": "check_gate_produce",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "单角色单维度是合法边缘（≥1 即可）",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": true,
+          "exit": 0
+        }
+      }
+    },
+    {
+      "id": "md_placeholder_resolvable",
+      "expect": "green",
+      "rc": 0,
+      "predicate": "check_md_links",
+      "args": [
+        "--pkg-root",
+        "@FIXTURE@"
+      ],
+      "note": "占位符可解析（目录含同扩展名文件）",
+      "probe": {
+        "name": "check_links",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "broken_max": 0
+        }
+      }
+    },
+    {
+      "id": "md_comment_only",
+      "expect": "green",
+      "rc": 0,
+      "predicate": "check_md_links",
+      "args": [
+        "--pkg-root",
+        "@FIXTURE@"
+      ],
+      "note": "纯注释 Markdown 文件",
+      "probe": {
+        "name": "check_links",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "broken_max": 0
+        }
+      }
+    },
+    {
+      "id": "md_empty_dir",
+      "expect": "green",
+      "rc": 0,
+      "predicate": "check_md_links",
+      "args": [
+        "--pkg-root",
+        "@FIXTURE@"
+      ],
+      "note": "空目录（无 Markdown 可扫）",
+      "probe": {
+        "name": "check_links",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "broken_max": 0
+        }
+      }
+    },
+    {
+      "id": "md_valid_link",
+      "expect": "green",
+      "rc": 0,
+      "predicate": "check_md_links",
+      "args": [
+        "--pkg-root",
+        "@FIXTURE@"
+      ],
+      "note": "合法相对链接",
+      "probe": {
+        "name": "check_links",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "broken_max": 0
+        }
+      }
+    },
+    {
+      "id": "xref_valid_edge",
+      "expect": "green",
+      "rc": 0,
+      "predicate": "check_cross_refs",
+      "args": [
+        "--root",
+        "@FIXTURE@"
+      ],
+      "note": "合法节名引用（最低形态）",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "dead_max": 0
+        }
+      }
+    },
+    {
+      "id": "xref_comment_only",
+      "expect": "green",
+      "rc": 0,
+      "predicate": "check_cross_refs",
+      "args": [
+        "--root",
+        "@FIXTURE@"
+      ],
+      "note": "纯注释文件（无 §引用）",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "dead_max": 0
+        }
+      }
+    },
+    {
+      "id": "xref_empty_dir",
+      "expect": "green",
+      "rc": 0,
+      "predicate": "check_cross_refs",
+      "args": [
+        "--root",
+        "@FIXTURE@"
+      ],
+      "note": "空目录（无扫描面）",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@"
+        ],
+        "expect": {
+          "dead_max": 0
+        }
+      }
+    },
+    {
+      "id": "decl_soft_history",
+      "expect": "green",
+      "rc": 0,
+      "predicate": "check_declaration",
+      "args": [
+        "--root",
+        "@FIXTURE@"
+      ],
+      "note": "历史留档中的旧引用不判技术债",
+      "probe": {
+        "name": "check_tool",
+        "args": [
+          "real_tool.py",
+          "scripts/real_tool.py 导出 PDF。",
+          "@SCRIPTS@"
+        ],
+        "expect": {
+          "reason_nonempty": false
+        }
+      }
+    }
+  ]
+}

@@ -83,11 +83,14 @@ def check_terms(chapters: dict[str, str], term_table: list[dict]) -> list[dict]:
     """
     issues = []
     if term_table:
+        # strip_code 是纯函数，原先在内层 alias 循环里对同一章文本反复重算；
+        # 预计算一次，判定口径不变（PK-PROP-01：同源谓词单点求值）。
+        bodies = {ch: strip_code(text) for ch, text in chapters.items()}
         for row in term_table:
             std = row["std"]
             for alias in row["aliases"] + row["forbidden"]:
-                found_in = {ch: alias for ch, text in chapters.items()
-                            if alias and alias in strip_code(text)}
+                found_in = {ch: alias for ch, body in bodies.items()
+                            if alias and alias in body}
                 if found_in:
                     issues.append({
                         "type": "术语别名", "term": std,
@@ -215,8 +218,16 @@ def check_difficulty_progression(spec: list[dict]) -> list[dict]:
 
 # ── ⑤ 字数分配 ───────────────────────────────────────────────────────────
 def check_word_budget(work_root: Path, spec: list[dict],
-                      chapters: dict[str, str]) -> list[dict]:
-    """各章实际净字数 vs 预算 ±10%（B5 新增）。预算 0 / 章无 draft → 跳过。"""
+                      chapters: dict[str, str], skipped=None) -> list[dict]:
+    """各章实际净字数 vs 预算 ±10%（B5 新增）。
+
+    预算 0 / 章无 draft 属**有意跳过**，不计数；但依赖不可用（count_net_words
+    异常）或净字数为 0 属**判据未执行**（审-P1-7，2026-12-04）：旧实现
+    `except Exception: actual = 0` + `if not actual: continue` 静默吞掉，
+    令字数判据在依赖损坏时假绿。这里通过 `skipped` 收集，由 main 统一 exit 2。
+    """
+    if skipped is None:
+        skipped = []
     if not spec:
         return []
     issues = []
@@ -231,9 +242,12 @@ def check_word_budget(work_root: Path, spec: list[dict],
         try:
             import count_net_words
             actual = count_net_words.count_net_words(text)["net_final"]
-        except Exception:
+        except Exception as e:
+            skipped.append(f"{ch}: count_net_words 异常（{e}）")
             actual = 0
         if not actual:
+            if not any(s.startswith(f"{ch}:") for s in skipped):
+                skipped.append(f"{ch}: 净字数为 0，判据未执行")
             continue
         dev = abs(actual - budget) / budget
         if dev > 0.10:
@@ -436,13 +450,28 @@ def main() -> int:
     _spec = load_book_spec(work_root)
     dep_issues, dep_meta = check_term_dependency_graph(
         chapters, args.affected_from or None)
+    _budget_skipped = []
     issues = (check_terms(chapters, _terms)
               + check_data_conflicts(chapters, _metrics)
               + check_duplication(chapters)
               + check_difficulty_progression(_spec)
-              + check_word_budget(work_root, _spec, chapters)
+              + check_word_budget(work_root, _spec, chapters, _budget_skipped)
               + check_figure_continuity(chapters)
               + dep_issues)
+
+    # 审-P1-7（2026-12-04）：字数判据因依赖不可用被跳过时，旧实现静默继续 ⇒
+    # 假绿。与本脚本 <2 章分支同口径：判据没跑不得算通过，显式 exit 2。
+    if _budget_skipped:
+        msg = (f"[ERROR] 字数判据跳过 {len(_budget_skipped)} 章"
+               f"（依赖不可用/净字数为 0）：{'; '.join(_budget_skipped[:5])}；"
+               f"判据未执行不得算通过")
+        print(msg, file=sys.stderr)
+        if args.json:
+            print(json.dumps({"status": "error",
+                              "error": "word_budget_judgement_skipped",
+                              "skipped": _budget_skipped, "issues": issues},
+                             ensure_ascii=False, indent=2))
+        return 2
 
     if args.json:
         print(json.dumps({"chapters": sorted(chapters), "issues": issues,

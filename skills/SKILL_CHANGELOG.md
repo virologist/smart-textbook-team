@@ -1,7 +1,25 @@
 # SKILL_CHANGELOG — smart-textbook-team skill 版本演进
 
 > 跟踪每个 skill 的版本演进、变更条目、兼容性说明、触发词增删。
-> 起始版本：evo-11（团队 v2.0.0）；维护人：team-lead（糜编澜）---
+> 起始版本：evo-11（团队 v2.0.0）；维护人：team-lead（糜编澜）
+
+## 团队级 v2.21.0（2026-12-04）
+
+**Skill 正文**：本轮无 `skills/*/SKILL.md` 改动——红道未开启，NEW-02（节级自查口径）
+与 P0-2/P0-3/P0-6 均列入待审核，待用户批准后同批走完整惯例链。
+
+**关联 skill 的机械判据扩容**（不写 SKILL 正文，仅执行体与用例）：
+
+- `textbook-pipeline-workflow` 门禁 3：新增共享谓词模块 `scripts/_gate_criteria.py`，
+  `check_gate_produce.py` 从 G3.3a–e 扩到 G3.1a / G3.4a–d / G3.5；
+  G3.1a 默认 WARN、`--strict` 转 FAIL，避免存量章集体变红。
+- `agent-harness-protocol` 负向纪律：新增 `tests/test_negative_controls.py` 与
+  40 个夹具，把「rc=2 但实为 argparse 用法错误」的空转假绿纳入可复用元护栏。
+- 读端三态契约（`README.md` 为 SSOT）适用面扩到 5 个脚本，
+  `tests/test_read_endpoints.py` 增「读失败标记」断言，历史裸读由债务封顶约束。
+
+**兼容性**：新增判据默认不改变既有章的通过/失败语义；唯一可切严格模式的开关为
+`check_gate_produce.py --strict`，未显式传入时 G3.1a 只告警。---
 
 ## team-generation（动态专家团队生成，2026-10-30 新建）
 

@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-check_gate_produce.py — 门禁 3.3（PRODUCE 后 · 角色团声明完整）确定性 linter
+check_gate_produce.py — 门禁 3（PRODUCE 后 · 内容闸口）确定性 linter
 
 ==============================================================================
 判据 SSOT（唯一权威源，改判据先改此处并同步本文件的判据注释）：
-  skills/textbook-pipeline-workflow/SKILL.md:503
-    「3.3 角色团声明完整 | draft frontmatter 含 `角色团:`，每角色必带
-      `role_id`（kebab-case）+ `role_name` + `examines`（≥1 项）；
-      role_id 取自 `references/role-assembly.md` | 缺/空 → blocking」
-  声明格式：references/role-assembly.md:88（§7「声明格式（draft frontmatter 强制）」）
+  skills/textbook-pipeline-workflow/SKILL.md:499-504（门禁 3 表）
+  skills/textbook-pipeline-workflow/SKILL.md:591-602（门禁 3.5 专业规范挂载点）
+  references/role-assembly.md:88（§7「声明格式（draft frontmatter 强制）」）
   组装算法：references/role-assembly.md:48-54（§5「组装算法」）
   命名约定：references/role-assembly.md:43-46（§4「命名约定」）
 
 判据拆分（一个判据 = 一个可机械观察点，便于定位返修位置）：
+  G3.1a 数据标签完整率（行级）：含数值触发词的正文陈述必须带
+        `[实]/[估]/[引]/[待核实]`；与 assemble_sections 节级自查同源。
+        默认 WARN（存量章节防集体变红），--strict 切 FAIL。
   G3.3a frontmatter 含 `角色团:` 且为非空列表（SKILL.md:503「含 `角色团:`」）
   G3.3b 每项 `role_id` 存在且为 kebab-case
         （正则口径 = role-assembly.md:43「小写 kebab-case」+ :46「禁止下划线 /
@@ -24,6 +25,10 @@ check_gate_produce.py — 门禁 3.3（PRODUCE 后 · 角色团声明完整）�
   G3.3e `examines` 元素均为非空字符串
         （防 `examines: [""]` / `[null]` / `[术语精确性, ""]` 这类「项数够了
           但实质为空」的蒙混——§5 第 5 条要的是「可观察维度」，空串不是维度）
+  G3.4a–d 图/表位题注一一对应 + 编号连续（复用 check_manuscript 4.2a/4.2b）：
+        a=图位题注对应，b=图题注连续，c=表位题注对应，d=表题注连续。
+  G3.5 checklist 条目 ID 集合 ↔ alignment_report 勾稽（纯集合运算）；
+        无 checklist ⇒ N/A 且不阻塞（SKILL.md:597/601）。
 
 ★口径澄清（务必先读，否则后人会给本脚本加错判据）：
   references/role-assembly.md:54（§5 第 5 条）原文：
@@ -38,9 +43,11 @@ check_gate_produce.py — 门禁 3.3（PRODUCE 后 · 角色团声明完整）�
   加任何一条都会把合法声明判红（误伤），这条注释就是防线。
 
 退出码（与 check_gate_design.py / check_gate_retrieval.py 同口径）：
-  0 全部 PASS
-  1 存在 FAIL（内容不合规：无 frontmatter / 角色团缺或空 / 角色字段不全 …）
-  2 输入缺失或判据失效（文件不存在 / 读不出 / PyYAML 不可用 / YAML 语法错误）
+  0 全部 PASS（可含 WARN / N/A）
+  1 存在 FAIL（内容不合规：无 frontmatter / 角色团缺或空 / 角色字段不全 /
+    --strict 下标签缺失 / 图题注断号 / checklist 未勾稽 …）
+  2 输入缺失或判据失效（文件不存在 / 读不出 / PyYAML 不可用 / YAML 语法错误 /
+    profile 读不出）
 
 ★为何「判据依赖不可用」一律 exit 2 而不是放行（PK-GATE-02 / PK-GATE-01 纪律）：
   PyYAML 缺失时若静默跳过 YAML 类判据，脚本会照常打印「结论：全部通过」——
@@ -56,6 +63,10 @@ check_gate_produce.py — 门禁 3.3（PRODUCE 后 · 角色团声明完整）�
 用法：
   python3 scripts/check_gate_produce.py --draft 章节/ch01/draft.md
   python3 scripts/check_gate_produce.py --draft 章节/ch01/draft.md --json
+  python3 scripts/check_gate_produce.py --draft 章节/ch01/draft.md --strict
+  python3 scripts/check_gate_produce.py --draft 章节/ch01/draft.md \
+      --checklist 章节/ch01/standards_checklist.md \
+      --alignment-report 章节/ch01/review/alignment_report.md
 """
 from __future__ import annotations
 
@@ -70,6 +81,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # 读端三态契约 SSOT（F3 v2.20.4）：只 import 共享函数，不另抄一份读文件逻辑
 # （PK-PROP-01：同源缺陷的多副本修复必须收敛到 SSOT，否则必然复发）
 from _common import ReadError, read_text  # noqa: E402
+# R-11：门禁 3 判据口径 SSOT（3.1 / 3.4 / 3.5 与节级、门禁 4 共用）
+from _gate_criteria import (  # noqa: E402
+    find_untagged_data_lines, caption_criteria, extract_item_ids, missing_checklist_ids,
+)
+from _profile_loader import load_section7, read_discipline  # noqa: E402
 
 # role_id 命名口径（role-assembly.md:43）：小写 kebab-case（连字符）。
 # 该正则同时排除：下划线（domain_expert）、空格与大写（Textbook Editor）、
@@ -85,22 +101,37 @@ RE_ROLE_ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 # 否则会出现「writer 认为有、门禁认为没有」的口径分裂（C-05 类病灶）。
 RE_FRONTMATTER = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
 
-# 判据名（打印用，与 SKILL.md:503 的表述对齐）
+# 判据名（打印用，与 SKILL.md 的表述对齐）
 NAMES = {
+    "G3.1a": "数据标签完整率（无标签率=0）",
     "G3.3a": "角色团已声明且非空",
     "G3.3b": "role_id 存在且为 kebab-case",
     "G3.3c": "role_name 存在且非空",
     "G3.3d": "examines 存在且 ≥1 项",
     "G3.3e": "examines 元素均非空字符串",
+    "G3.4a": "每个图位都有对应图题注",
+    "G3.4b": "图题注编号连续（步长 1，无跳号）",
+    "G3.4c": "每个表位都有对应表题注",
+    "G3.4d": "表题注编号连续（步长 1，无跳号）",
+    "G3.5": "checklist 条目均在 alignment_report 中被勾稽",
 }
+
+G34_IDS = ("G3.4a", "G3.4b", "G3.4c", "G3.4d")
 
 # G3.3a 不成立时，b–e 的统一话术：判据「不成立」而不是「通过」
 _NOT_EVALUABLE = "判据不成立：角色团未声明或为空，无从判定（不是通过）"
 
 
-def _crit(cid: str, passed: bool, detail: str) -> dict:
-    """构造单条判据结果（字段与 check_gate_design.py:63-67 同形，便于汇总层复用）。"""
-    return {"id": cid, "name": NAMES[cid], "pass": passed, "detail": detail}
+def _crit(cid: str, passed: bool, detail: str, level: str | None = None) -> dict:
+    """构造单条判据结果（字段与 check_gate_design.py:63-67 同形，便于汇总层复用）。
+
+    level 仅新判据使用：WARN（默认观察期）/ FAIL（--strict）/ N/A（无 checklist）。
+    旧字段 id/name/pass/detail 保持不变，既有消费方无需改。
+    """
+    out = {"id": cid, "name": NAMES[cid], "pass": bool(passed), "detail": detail}
+    if level:
+        out["level"] = level
+    return out
 
 
 def _all_not_evaluable(reason: str) -> list:
@@ -114,33 +145,8 @@ def _blank(v) -> bool:
     return not isinstance(v, str) or not v.strip()
 
 
-def check(draft_path: str) -> dict:
-    """判 draft frontmatter 的角色团声明是否完整。
-
-    返回 dict：{ok, exit, criteria[], error?}
-      · error 存在 ⇒ 判据未执行（exit 2），调用方必须显式报错，不得当成「全过」
-      · 否则 criteria 为 5 条判据（G3.3a–G3.3e），exit = 0/1
-    """
-    # ── 读端（三态契约）────────────────────────────────────────────────
-    try:
-        text = read_text(draft_path)
-    except ReadError as e:
-        # 路径存在但读不出（权限 / 非 UTF-8 / 误传目录）：判据没跑 ⇒ exit 2
-        return {"ok": False, "exit": 2, "criteria": [],
-                "error": f"draft 读取失败，判据未执行：{e}"}
-    if text is None:
-        # 文件不存在：输入缺失 ⇒ exit 2（不得落到「0 项未通过」伪装成全过）
-        return {"ok": False, "exit": 2, "criteria": [],
-                "error": f"draft 文件不存在：{draft_path}"}
-
-    # ── YAML 依赖：缺失即显式失败（禁止静默跳过判据）──────────────────
-    try:
-        import yaml
-    except ImportError:
-        return {"ok": False, "exit": 2, "criteria": [],
-                "error": "PyYAML 不可用，判据未执行（G3.3 须解析 YAML frontmatter；"
-                         "请 pip install PyYAML）"}
-
+def _role_criteria(text: str, yaml) -> tuple[list, str | None]:
+    """G3.3a–e 的唯一实现（从原 check() 原样上提，行为零变化）。"""
     # ── G3.3a：frontmatter 含 `角色团:` 且为非空列表 ─────────────────
     m = RE_FRONTMATTER.match(text)
     if m is None:
@@ -148,20 +154,19 @@ def check(draft_path: str) -> dict:
         results = [_crit("G3.3a", False,
                          "文件开头无 frontmatter（未找到以 `---` 起止的 YAML 块）")]
         results += _all_not_evaluable("无 frontmatter")
-        return _summarize(results)
+        return results, None
 
     try:
         data = yaml.safe_load(m.group(1))
     except yaml.YAMLError as e:
         # 语法错误：结构没读到，既不能判 PASS 也不能判 FAIL ⇒ 判据未执行（exit 2）
-        return {"ok": False, "exit": 2, "criteria": [],
-                "error": f"frontmatter YAML 解析失败，判据未执行：{e}"}
+        return [], f"frontmatter YAML 解析失败，判据未执行：{e}"
 
     if data is None:
         # 空 frontmatter（`---\n---`）：等价于没声明任何键
         results = [_crit("G3.3a", False, "frontmatter 为空，无 `角色团:` 键")]
         results += _all_not_evaluable("frontmatter 为空")
-        return _summarize(results)
+        return results, None
 
     if not isinstance(data, dict):
         # 顶层不是键值映射（如误写成列表 / 纯量）：同样视为「无 角色团 声明」
@@ -169,24 +174,24 @@ def check(draft_path: str) -> dict:
                          f"frontmatter 顶层不是键值映射（实为 {type(data).__name__}），"
                          "无 `角色团:` 键")]
         results += _all_not_evaluable("frontmatter 结构异常")
-        return _summarize(results)
+        return results, None
 
     if "角色团" not in data:
         results = [_crit("G3.3a", False, "frontmatter 缺 `角色团:` 键")]
         results += _all_not_evaluable("缺 `角色团:` 键")
-        return _summarize(results)
+        return results, None
 
     roles = data["角色团"]
     if not isinstance(roles, list):
         results = [_crit("G3.3a", False,
                          f"`角色团:` 须为列表（实为 {type(roles).__name__}）")]
         results += _all_not_evaluable("`角色团:` 不是列表")
-        return _summarize(results)
+        return results, None
 
     if not roles:
         results = [_crit("G3.3a", False, "`角色团:` 为空列表（0 个角色）")]
         results += _all_not_evaluable("`角色团:` 为空列表")
-        return _summarize(results)
+        return results, None
 
     # ── G3.3b–e：逐角色核对 role_id / role_name / examines ────────────
     # 逐条问题累积成列表，detail 里点名「第几项(role_id)」，让返修者能直接定位。
@@ -247,7 +252,7 @@ def check(draft_path: str) -> dict:
                 bad_e.append(f"{label} examines 含空白/非字符串元素：{'、'.join(blanks)}")
 
     n = len(roles)
-    results = [
+    return [
         _crit("G3.3a", True, f"已声明角色团 {n} 个角色"),
         _crit("G3.3b", not bad_b,
               f"{n} 个角色的 role_id 均为 kebab-case" if not bad_b else "；".join(bad_b)),
@@ -257,29 +262,158 @@ def check(draft_path: str) -> dict:
               f"{n} 个角色的 examines 均 ≥1 项" if not bad_d else "；".join(bad_d)),
         _crit("G3.3e", not bad_e,
               "examines 元素均为非空字符串" if not bad_e else "；".join(bad_e)),
-    ]
-    return _summarize(results)
+    ], None
+
+
+def _infer_work_root(draft_path: str) -> Path:
+    """`{WORK_ROOT}/章节/ch##/draft.md` → WORK_ROOT；其它布局退回 draft 所在目录。"""
+    p = Path(draft_path).resolve()
+    if p.parent.name.startswith("ch") and p.parent.parent.name == "章节":
+        return p.parent.parent.parent
+    return p.parent
+
+
+def _load_triggers(draft_path: str) -> list[str]:
+    """3.1 学科触发词：profile §7（与 assemble_sections 三级查找同源）。"""
+    p = Path(draft_path).resolve()
+    chapter = p.parent.name if p.parent.name.startswith("ch") else None
+    work_root = _infer_work_root(draft_path)
+    discipline = read_discipline(work_root, chapter=chapter)
+    return load_section7(work_root, discipline, "number_triggers")
+
+
+def _checklist_crit(draft_path: str, checklist: str | None,
+                    alignment_report: str | None) -> dict:
+    """G3.5：checklist ↔ alignment_report 条目 ID 集合勾稽（无 checklist ⇒ N/A）。"""
+    base = Path(draft_path).resolve().parent
+    ck_path = Path(checklist) if checklist else base / "standards_checklist.md"
+    ar_path = Path(alignment_report) if alignment_report else base / "review" / "alignment_report.md"
+
+    ck_text = read_text(ck_path)
+    if ck_text is None:
+        return _crit("G3.5", True,
+                     "无 standards_checklist.md，按 SKILL.md:597/601 判 N/A（不阻塞）",
+                     level="N/A")
+
+    ids = extract_item_ids(ck_text)
+    if not ids:
+        # agents/standards-alignment.md：checklist 空 ⇒ 上报主理人，不默认放行
+        return _crit("G3.5", False, "checklist 存在但无可判定的条目 ID（不得默认放行）")
+
+    ar_text = read_text(ar_path)
+    if ar_text is None:
+        return _crit("G3.5", False,
+                     f"checklist 有 {len(ids)} 条目，但 alignment_report 缺失：{ar_path}")
+
+    missing = missing_checklist_ids(ck_text, ar_text)
+    if missing:
+        return _crit("G3.5", False,
+                     f"{len(missing)} 个 checklist 条目未在 alignment_report 中被勾稽: "
+                     f"{missing}")
+    return _crit("G3.5", True, f"{len(ids)} 个条目均已在 alignment_report 中被引用")
+
+
+def check(draft_path: str, *, strict: bool = False,
+          triggers: list[str] | None = None,
+          checklist: str | None = None,
+          alignment_report: str | None = None) -> dict:
+    """判 draft 的门禁 3：G3.1a / G3.3a–e / G3.4a–d / G3.5。
+
+    返回 dict：{ok, exit, criteria[], error?}
+      · error 存在 ⇒ 判据未执行（exit 2），调用方必须显式报错，不得当成「全过」
+      · 否则 criteria 为 11 条判据，exit = 0/1；G3.1a 的 WARN 不影响 ok
+    """
+    # ── 读端（三态契约）────────────────────────────────────────────────
+    try:
+        text = read_text(draft_path)
+    except ReadError as e:
+        # 路径存在但读不出（权限 / 非 UTF-8 / 误传目录）：判据没跑 ⇒ exit 2
+        return {"ok": False, "exit": 2, "criteria": [],
+                "error": f"draft 读取失败，判据未执行：{e}"}
+    if text is None:
+        # 文件不存在：输入缺失 ⇒ exit 2（不得落到「0 项未通过」伪装成全过）
+        return {"ok": False, "exit": 2, "criteria": [],
+                "error": f"draft 文件不存在：{draft_path}"}
+
+    # ── YAML 依赖：缺失即显式失败（禁止静默跳过判据）──────────────────
+    try:
+        import yaml
+    except ImportError:
+        return {"ok": False, "exit": 2, "criteria": [],
+                "error": "PyYAML 不可用，判据未执行（G3.3 须解析 YAML frontmatter；"
+                         "请 pip install PyYAML）"}
+
+    # ── G3.3a–e（原实现，行为零变化）─────────────────────────────────
+    role_results, error = _role_criteria(text, yaml)
+    if error:
+        return {"ok": False, "exit": 2, "criteria": [], "error": error}
+    results = list(role_results)
+
+    # ── G3.1a：整章级数据标签完整率（与节级自查共用 SSOT 谓词）────────
+    fm = RE_FRONTMATTER.match(text)
+    body = text[fm.end():] if fm else text
+    try:
+        eff_triggers = triggers if triggers is not None else _load_triggers(draft_path)
+    except ReadError as e:
+        return {"ok": False, "exit": 2, "criteria": [],
+                "error": f"学科 profile 读取失败，G3.1a 判据未执行：{e}"}
+    untagged = find_untagged_data_lines(body, eff_triggers)
+    if untagged:
+        detail = (f"{len(untagged)} 行数值陈述缺数据标签（正文行号: {untagged[:20]}"
+                  f"{'…' if len(untagged) > 20 else ''}）")
+        if not strict:
+            detail += "；默认 WARN 观察期，--strict 转 FAIL"
+        level = "FAIL" if strict else "WARN"
+        g31 = _crit("G3.1a", False, detail, level=level)
+    else:
+        g31 = _crit("G3.1a", True, "数值陈述均已带 [实]/[估]/[引]/[待核实] 标签")
+
+    # ── G3.4a–d：直接搬运 check_manuscript 4.2a/4.2b（门禁 4 行为不变）──
+    caps = caption_criteria(text)
+    g34 = [_crit(cid, caps[cid]["pass"], caps[cid]["detail"]) for cid in G34_IDS]
+
+    # ── G3.5：checklist 集合勾稽（缺席 ⇒ N/A 且 rc=0）────────────────
+    try:
+        g35 = _checklist_crit(draft_path, checklist, alignment_report)
+    except ReadError as e:
+        return {"ok": False, "exit": 2, "criteria": [],
+                "error": f"checklist 读取失败，G3.5 判据未执行：{e}"}
+
+    return _summarize([g31] + results + g34 + [g35])
 
 
 def _summarize(results: list) -> dict:
-    """汇总：任一判据 FAIL ⇒ ok=False / exit=1（口径同 check_gate_design.py:91-99）。"""
-    failed = [r for r in results if not r["pass"]]
+    """汇总：FAIL 判据 ⇒ ok=False / exit=1；WARN 与 N/A 不使 ok=False。"""
+    failed = [r for r in results if not r["pass"] and r.get("level") != "WARN"]
+    warned = [r for r in results if r.get("level") == "WARN"]
     return {
         "ok": not failed,
         "exit": 0 if not failed else 1,
-        "passed": len(results) - len(failed),
+        "passed": len([r for r in results if r["pass"]]),
         "total": len(results),
+        "warned": len(warned),
         "criteria": results,
     }
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="门禁 3.3 角色团声明完整性 linter")
+    ap = argparse.ArgumentParser(description="门禁 3（PRODUCE 后内容闸口）linter")
     ap.add_argument("--draft", required=True, help="draft.md 路径（含 YAML frontmatter）")
     ap.add_argument("--json", action="store_true", help="输出 JSON")
+    ap.add_argument("--strict", action="store_true",
+                    help="G3.1a 缺标签由 WARN 升为 FAIL（默认 WARN 只提示不阻塞）")
+    ap.add_argument("--triggers", default=None,
+                    help="覆盖 G3.1a 学科触发词（逗号分隔）；缺省读 profile §7")
+    ap.add_argument("--checklist", default=None,
+                    help="standards_checklist.md 路径；缺省取 draft 同目录")
+    ap.add_argument("--alignment-report", default=None,
+                    help="alignment_report.md 路径；缺省取 draft 同目录 review/")
     args = ap.parse_args()
 
-    rep = check(args.draft)
+    rep = check(args.draft, strict=args.strict,
+                triggers=[t for t in (args.triggers or "").split(",") if t.strip()] or None,
+                checklist=args.checklist,
+                alignment_report=args.alignment_report)
     # 输入缺失 / 判据失效必须显式报错并退出 2，禁止落到空 criteria 上打印
     # 「全部通过」——那会把「判据没跑」在文字上伪装成「判据全过」（静默吞错）。
     if "error" in rep:
@@ -288,12 +422,16 @@ def main() -> int:
     if args.json:
         print(json.dumps(rep, ensure_ascii=False, indent=2))
     else:
-        print(f"门禁 3.3 检查：{args.draft}")
+        print(f"门禁 3 检查：{args.draft}")
         for r in rep["criteria"]:
-            mark = "PASS" if r["pass"] else "FAIL"
+            mark = r.get("level") or ("PASS" if r["pass"] else "FAIL")
             print(f"  [{mark}] {r['id']} {r['name']} — {r['detail']}")
-        failed_n = len([r for r in rep["criteria"] if not r["pass"]])
-        print(f"结论：{'全部通过' if rep['ok'] else f'{failed_n} 项未通过'}")
+        failed_n = len([r for r in rep["criteria"]
+                        if not r["pass"] and r.get("level") != "WARN"])
+        verdict = "全部通过" if not failed_n else f"{failed_n} 项未通过"
+        if rep.get("warned"):
+            verdict += f"（{rep['warned']} 项警告）"
+        print(f"结论：{verdict}")
     return int(rep.get("exit", 2))
 
 

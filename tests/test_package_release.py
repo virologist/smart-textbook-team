@@ -124,6 +124,25 @@ class TestPackageExcludesInternalAssets:
         leaked = [n for n in names if is_04_test(n)]
         assert not leaked, f'04-test 泄漏进分发包: {leaked}'
 
+    @pytest.mark.parametrize('target', ['receipts', 'rubric', '.pending-preview-session'])
+    def test_host_runtime_traces_not_in_zip(self, work_root, target):
+        """NEW-01（2026-12-04）：宿主执行轨迹不进分发包。
+
+        `receipts/` 存 MCP/Bash 操作回执，`rubric` 是临时评分草稿，
+        `.pending-preview-session` 是预览会话标记——三者均为本机运行态派生产物，
+        与 .harness-kb / 04-test 同口径：仓库内可留痕，对外分发必须剪掉。
+        实测改前 `receipts/`（3 项）与 `rubric`（0 字节）已泄漏进 zip。
+        """
+        out = work_root / 'out.zip'
+        r = _run_package(out)
+        assert r.returncode == 0, r.stdout + r.stderr
+        names = _zip_names(out)
+        prefix = f'smart-textbook-team/{target}'
+        is_target = lambda n: n == prefix or n.startswith(prefix + '/')  # noqa: E731
+        _assert_predicate_can_see(is_target, target, names)
+        leaked = [n for n in names if is_target(n)]
+        assert not leaked, f'{target} 泄漏进分发包: {leaked[:10]}'
+
     @pytest.mark.parametrize('dirname', ['.harness-kb', '.wiki-creator'])
     def test_runtime_dirs_still_excluded(self, work_root, dirname):
         """回归护栏：既有排除项不得被本次改动挤掉。"""

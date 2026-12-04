@@ -94,6 +94,14 @@ rm -rf "$STAGE/smart-textbook-team/.harness-kb" "$STAGE/smart-textbook-team/.wik
 # 成员报告等流程留档，属内部运行态证据，与 .harness-kb 同口径——仓库内有意
 # git 入库做公开流程留痕，但不对外分发；此前漏排，zip 曾带入 04-test 4 条目）
 rm -rf "$STAGE/smart-textbook-team/04-test" 2>/dev/null || true
+# NEW-01（2026-12-04）：宿主执行轨迹不进分发包——receipts/ 是 MCP/Bash 操作
+# 回执，rubric 是临时评分草稿，.pending-preview-session 是预览会话标记。
+# 与 .harness-kb / 04-test 同口径：仓库内可留痕，对外分发必须剪掉。
+# 实测改前 receipts/（3 项）与 rubric（0 字节）已泄漏进 zip；由
+# tests/test_package_release.py::test_host_runtime_traces_not_in_zip 卡住。
+rm -rf "$STAGE/smart-textbook-team/receipts" \
+       "$STAGE/smart-textbook-team/rubric" \
+       "$STAGE/smart-textbook-team/.pending-preview-session" 2>/dev/null || true
 
 rm -f "$OUT"
 (cd "$STAGE" && zip -r -q "$OUT" smart-textbook-team)

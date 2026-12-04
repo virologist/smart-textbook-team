@@ -775,13 +775,17 @@ def check(root: Path, verbose: bool = False):
             bad_d7.append("references/member-contracts.json 不存在——判据失效")
         else:
             try:
-                cdata = json.loads(contracts_p.read_text(encoding="utf-8"))
-                for mname, mc in (cdata.get("members") or {}).items():
-                    for tt in (mc.get("task_type_required") or {}):
-                        if router_types and tt not in router_types:
-                            bad_d7.append(
-                                f"member {mname} 的 task_type_required 键 {tt!r} "
-                                f"不在 router §1 枚举内（{len(router_types)} 类）")
+                _ct = _read(contracts_p)
+                if _ct is None:
+                    bad_d7.append("references/member-contracts.json 读时消失——判据失效")
+                else:
+                    cdata = json.loads(_ct)
+                    for mname, mc in (cdata.get("members") or {}).items():
+                        for tt in (mc.get("task_type_required") or {}):
+                            if router_types and tt not in router_types:
+                                bad_d7.append(
+                                    f"member {mname} 的 task_type_required 键 {tt!r} "
+                                    f"不在 router §1 枚举内（{len(router_types)} 类）")
             except (json.JSONDecodeError, KeyError, TypeError) as e:
                 bad_d7.append(f"契约 JSON 解析失败: {e}")
         # C-TOOL：工具编排总表锚——scout/examiner MD 必须含引用行
@@ -795,13 +799,20 @@ def check(root: Path, verbose: bool = False):
             ):
                 mp = root / member_rel
                 if mp.is_file():
-                    mt = mp.read_text(encoding="utf-8")
+                    mt = _read(mp)
+                    if mt is None:
+                        bad_d7.append(f"{member_rel} 读时消失——判据失效")
+                        continue
                     if "tool-orchestration.md" not in mt:
                         bad_d7.append(f"{member_rel} 缺工具编排总表锚引用行")
                     elif need not in mt:
                         bad_d7.append(f"{member_rel} 总表锚未含 {need} 行引用")
         add("D7", "task_type_required ⊆ router 枚举 + 工具总表锚齐备（★I-2）",
             not bad_d7, "; ".join(bad_d7[:8]))
+    except ReadError:
+        # 审-P2-3：读失败是环境故障（exit 2「判据没跑」），不得被下面的
+        # 宽泛 except 吞成 D7 内容 FAIL，更不得降级为空串假绿。
+        raise
     except Exception as e:  # 判据自身崩 → 显式失败，不静默
         add("D7", "task_type_required ⊆ router 枚举 + 工具总表锚齐备（★I-2）",
             False, f"判据执行异常: {e}")

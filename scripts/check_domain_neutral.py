@@ -233,7 +233,11 @@ def check_audience_terms(root: Path) -> tuple[list[dict], list[dict]]:
             rel = p.relative_to(root).as_posix()
             if rel in AUDIENCE_SKIP_FILES:
                 continue
-            if any(rel == s or rel.startswith(s if s.endswith("/") else s)
+            # 审-P1-6（2026-12-04）：原 `rel.startswith(s)` 无路径段边界——
+            # s="references/profiles" 会把 references/profiles-old/、profiles_v2/
+            # 一并跳过，新增同类目录即静默逃脱学段词判据（fail-open）。
+            # 统一按「精确文件 或 目录段前缀」判定：s 带不带尾斜杠都归一到 s + '/'。
+            if any(rel == s or rel.startswith(s.rstrip('/') + '/')
                    for s in AUDIENCE_SKIP_DIRS):
                 continue
             for lineno, line in _iter_audience_lines(p):
@@ -259,8 +263,12 @@ def check_paths(root: Path) -> list[dict]:
         # 必然含宿主绝对路径（复现命令），与 docs/2026- 日期报告同性质不属包正文
         # （2026-11-23 复测：04-test 两份报告使路径门禁误报 8 处）
         rel = p.relative_to(root).as_posix()
+        # 集成回归修复（2026-12-04）：tests/fixtures/ 是 P0-5 负向元护栏的
+        # 判据输入库，含故意构造的非法 UTF-8 / 断链 / 假 frontmatter 夹具，
+        # 与本文件已排除的 04-test/ 流程留档同性质——不是包正文，不得扫描。
         if rel.startswith(("vendor/", ".git/", "node_modules/",
-                           ".harness-kb/", ".wiki-creator/", "04-test/")) or rel == SELF:
+                           ".harness-kb/", ".wiki-creator/", "04-test/",
+                           "tests/fixtures/")) or rel == SELF:
             continue
         if p.name in PATH_SKIP_FILES:
             continue

@@ -7,11 +7,23 @@
   ① {WORK_ROOT}/学科标准/profile-overrides.md（每本书的覆盖，首选）
   ② references/profiles/{discipline}.md §7（学科默认）
   ③ 无 → 返回空列表（调用方各自兜底：触发词兜底通用百分比，矛盾指标兜底 N/A）
+
+★读端契约（P0-4，2026-12-04）：本模块的读端统一走 `_common.read_text()` 三态契约
+  （str / None=不存在 / 抛 ReadError=读不出）。
+  旧实现用 `Path.read_text()`：**读不出（权限 / 非 UTF-8）会抛裸异常**，而
+  「profile 读不出」在本模块的语义是「触发词为空」——调用方拿到空触发词列表
+  却无法区分「profile 真的没有触发词」与「profile 读不出来」⇒ 判据零命中照样绿灯
+  （假绿）。现在：路径存在但读不出 ⇒ 抛 ReadError，由调用点升级为「判据未执行」。
 """
 from __future__ import annotations
 
 import re
 from pathlib import Path
+
+__all__ = ['read_discipline', 'load_section7', 'load_term_table', 'ReadError']
+
+# ReadError 随模块重导出：调用方按 `except ReadError` 捕获后升级为「判据未执行」。
+from _common import ReadError, read_text
 
 
 def read_discipline(work_root: Path, chapter: str | None = None) -> str:
@@ -30,7 +42,12 @@ def read_discipline(work_root: Path, chapter: str | None = None) -> str:
             drafts = [c / "draft.md" for c in sorted(ch_dir.glob("ch*"))
                       if (c / "draft.md").is_file()]
     for d in drafts:
-        m = re.search(r"^学科profile\s*:\s*(\S+)\s*$", d.read_text(encoding="utf-8"), re.M)
+        # 读端三态：None=文件已不在（竞态）⇒ 跳过；ReadError=读不出 ⇒ 上抛
+        # （不得降级为「无学科声明」——那会让触发词为空 ⇒ 判据零命中 ⇒ 假绿）
+        text = read_text(d)
+        if text is None:
+            continue
+        m = re.search(r"^学科profile\s*:\s*(\S+)\s*$", text, re.M)
         if m:
             return m.group(1).strip()
     return "veterinary"
@@ -40,16 +57,21 @@ def load_section7(work_root: Path, discipline: str, key: str) -> list[str]:
     """读 profile §7 的 key（number_triggers / conflict_metrics）→ 词列表。
 
     三级查找：WORK_ROOT 学科标准覆盖 > profile §7；两者皆无返回 []（调用方兜底）。
+
+    ★读端三态：读不出（权限 / 非 UTF-8）抛 ReadError ⇒ 调用点判「判据未执行」，
+    不得降级成「该 profile 没有触发词」（空触发词 ⇒ 标签完整率判据零命中 ⇒ 假绿）。
     """
     text = ""
     local = work_root / "学科标准" / "profile-overrides.md"
-    if local.is_file():
-        text = local.read_text(encoding="utf-8")
+    local_text = read_text(local)
+    if local_text is not None:
+        text = local_text
     else:
         expert_dir = Path(__file__).resolve().parent.parent
         profile = expert_dir / "references" / "profiles" / f"{discipline}.md"
-        if profile.is_file():
-            text = profile.read_text(encoding="utf-8")
+        profile_text = read_text(profile)
+        if profile_text is not None:
+            text = profile_text
     m = re.search(rf"{re.escape(key)}\s*[:：]\s*(.+)", text)
     if not m:
         return []
@@ -61,16 +83,20 @@ def load_term_table(work_root: Path, discipline: str) -> list[dict]:
 
     三级查找：{WORK_ROOT}/学科标准/术语表.md > profile §5.1；两者皆无返回 []。
     精确锚定「标准写法」表头，避免误消费 profile §5.2 章节结构表。
+
+    ★读端三态：读不出抛 ReadError（不得降级为空表 ⇒ 术语判据零命中 ⇒ 假绿）。
     """
     text = ""
     local = work_root / "学科标准" / "术语表.md"
-    if local.is_file():
-        text = local.read_text(encoding="utf-8")
+    local_text = read_text(local)
+    if local_text is not None:
+        text = local_text
     else:
         expert_dir = Path(__file__).resolve().parent.parent
         profile = expert_dir / "references" / "profiles" / f"{discipline}.md"
-        if profile.is_file():
-            text = profile.read_text(encoding="utf-8")
+        profile_text = read_text(profile)
+        if profile_text is not None:
+            text = profile_text
     if not text:
         return []
     m = re.search(r'\|[^\n]*标准写法[^\n]*\|\s*\n\|[^\n]*---[^\n]*\|\s*\n((?:\|[^\n]*\|\s*\n)+)', text)

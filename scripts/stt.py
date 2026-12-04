@@ -45,6 +45,20 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(_HERE)  # scripts/ 的父目录 = 专家包根
 
 
+def _merge_rc(rc: int, c: int) -> int:
+    """合并串联判据的退出码：数值最大者胜出（0 < 1 < 2 < 3）。
+
+    为什么不能用旧式 `or` 合并（NEW-03 / R-3，2026-12-04 实测）：
+      `or` 保留**首个**非零码。前一条判据内容不合规 (1)、后一条判据自身
+      没跑 (2) 时返回 1，把 fail-closed 信号「判据未执行」掩盖成普通内容
+      失败，下游据此重试只会追错方向。
+
+    调用纪律：保持两行式——先 `c = _run(...)` 存结果，再
+    `rc = _merge_rc(rc, c)`。让每条判据的执行点可见、可被测试逐条断言。
+    """
+    return max(int(rc), int(c))
+
+
 def resolve_expert_dir() -> str:
     """包根解析：环境变量优先，否则用脚本自身所在包的父目录。"""
     return os.environ.get("EXPERT_DIR") or PKG
@@ -120,7 +134,7 @@ def _run_consistency(root: str) -> int:
     ):
         print(f"\n=== {s} ===")
         c = _run(s, a)
-        rc = rc or c
+        rc = _merge_rc(rc, c)
     return rc
 
 
@@ -158,18 +172,20 @@ def cmd_gate(args: argparse.Namespace) -> int:
         #   但零执行点」；同源判据「只有测试引用、无生产执行点」）。
         #   串联而非短路（与同文件 _run_consistency() 同范式）：
         #   前一条红了仍跑后一条，否则 writer 修完字数再撞角色团，白多一轮返修。
-        #   ⚠️ 必须写成「先调用 _run 存 c，再 rc = rc or c」两行——
-        #   写成 `rc = rc or _run(...)` 会命中 Python `or` 的**短路求值**：
-        #   rc 已为 1 时右侧 _run 根本不执行 ⇒ 3.3 永远不在 3.2 失败时运行，
-        #   正是本条改动要消灭的「脚本存在但没生效」。本轮已用
-        #   test_stt_gate_produce_32_fail_still_runs_33 卡住该缺陷。
+        #   ⚠️ 保持两行式（先 _run 存 c 再合并），让每条判据执行点可见。
+        #   历史实现曾把旧式 `or` 与 `_run(...)` 写在同一行，命中 Python
+        #   **短路求值**：rc 已为 1 时 _run 根本不执行 ⇒ 3.3 永远不在
+        #   3.2 失败时运行，正是本条改动要消灭的「脚本存在但没生效」。
+        #   本轮由 test_stt_gate_produce_32_fail_still_runs_33 卡住该缺陷。
+        #   NEW-03（2026-12-04）：合并改走 _merge_rc（取数值最大），
+        #   2（判据未执行）不再被前一条的 1（内容不合规）掩盖。
         rc = 0
         print("\n=== count_net_words.py（门禁 3.2 净字数 ±5%）===")
         c = _run("count_net_words.py", ["--target", str(args.target), args.file])
-        rc = rc or c
+        rc = _merge_rc(rc, c)
         print("\n=== check_gate_produce.py（门禁 3.3 角色团声明完整）===")
         c = _run("check_gate_produce.py", ["--draft", args.file])
-        rc = rc or c
+        rc = _merge_rc(rc, c)
         return rc
 
     if phase in ("proofread", "deliver"):

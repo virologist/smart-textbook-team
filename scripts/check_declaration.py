@@ -31,7 +31,11 @@ build_manuscript.py 处理」而脚本里没有任何 PDF 代码，声明写了�
 ------------------------------------------------------------------------------
   0 全部声明可反查（或仅 INFO 跳过项）；TECH_DEBT=0
   1 --strict 下存在 WARN（技术债 >0）
-  2 输入错误（根目录不存在）
+  2 输入错误（根目录不存在）/ 输入读不出（判据未执行）
+
+★读端契约（P0-4，2026-12-04）：走 `_common.read_text()` 三态契约。
+  读不出（权限 / 非 UTF-8）⇒ 抛 ReadError ⇒ main 转 exit 2「判据未执行」，
+  不得降级为空串放行（空串 ⇒ 反查零命中 ⇒ 「声明有实现无」被静默放过）。
 ==============================================================================
 """
 from __future__ import annotations
@@ -40,6 +44,9 @@ import argparse
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import ReadError, read_text  # noqa: E402  F3/P0-4：读端 SSOT
 
 SCAN_GLOBS = ("skills/**/*.md", "agents/*.md", "references/**/*.md",
               "README.md", "CONTRIBUTING.md", "CHANGELOG.md", "AGENTS.md")
@@ -71,7 +78,15 @@ def strip_code_blocks(text: str) -> str:
 
 
 def read(p: Path) -> str:
-    return p.read_text(encoding="utf-8")
+    """读文本（读端三态契约）：读不出 ⇒ 抛 ReadError，由 main 转 exit 2。
+
+    旧实现 `p.read_text()`：读不出抛裸异常（UnicodeDecodeError 等）⇒ 裸栈；
+    更糟的形态是调用方把它当「没读到内容」⇒ 反查零命中 ⇒ 声明漂移被静默放过。
+    """
+    text = read_text(p)
+    if text is None:
+        return ""       # 路径不存在：调用点按「该文件不在扫描面内」处理
+    return text
 
 
 def check_criterion(cid: str, scripts_dir: Path) -> str | None:
@@ -137,7 +152,11 @@ def main() -> int:
                 continue
             rel = p.relative_to(root).as_posix()
             soft = rel in SOFT_FILES
-            text = strip_code_blocks(read(p))
+            try:
+                text = strip_code_blocks(read(p))
+            except ReadError as e:
+                sys.stderr.write(f"[check_declaration] 读取失败（判据未执行）：{e}\n")
+                return 2
             for line_no, line in enumerate(text.splitlines(), 1):
                 for sent in RE_SENTENCE.findall(line):
                     # ── 模式 A：判据拦截声明 ──

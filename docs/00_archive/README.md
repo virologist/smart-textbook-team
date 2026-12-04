@@ -8,3 +8,10 @@
   （不物理删除，git 历史与归档均可恢复）
 - 影响：install.sh 整目录复制 avatars/，包体 -876KB；M14a/b 门禁只断言目录存在，
   不断言具体文件，删除后全门禁绿（已复验）
+
+## CHANGELOG-历史Unreleased归档.md（2026-11-30 归档）
+- 来源：`CHANGELOG.md` 中重复的历史 Unreleased 段（v2.20.3 C1 合并版本历史时移出）
+- 冗余定性：内容已被现行 `CHANGELOG.md` 的正式版本段覆盖；保留原文仅为溯源
+- 处置：不物理删除，随 `docs/00_archive/` 整目录由 `package_release.sh` 排除，不进分发包
+- 影响：`check_phase_consistency.py` / `check_md_links.py` 均把 `00_archive` 列为历史豁免扫描面，
+  归档原文中的旧措辞不参与活资产校验

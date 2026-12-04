@@ -3,6 +3,66 @@
 All notable changes to **smart-textbook-team** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.21.0] — 2026-12-04 ★待办清收 + 负向元护栏 + 门禁 3.1/3.4 执行体 + 目录治理
+
+> 编排：主理人直接施工黄道项，两个独立 worker 并行施工 P0-5 / R-11。
+> 每次 worker 自报后均由主理人独立复验（磁盘核验 + 全量回归），不采信自报结论。
+
+### Changed
+
+- **目录治理**：移走 gitignore 的纯派生产物（`tests/__pycache__/`、`.pytest_cache/`、
+  `receipts/`、`rubric`、`.r3-run/`），备份在 `/tmp/stt-cleanup-20261204/` 可回滚；
+  git 跟踪的 `04-test/` 流程留档与 SOP 状态机 `.harness-kb/` 一律保留。
+- **`04-test/README.md` 新建治理索引**：定义留档目录定位、四类文件分组、
+  命名/归档/禁删/禁运行时依赖纪律；同步补齐 `docs/00_archive/README.md` 的
+  CHANGELOG 历史归档说明。
+- **README 口径对齐主理人 SSOT**：预设 Workflow 补 W5 全书（此前只列 W1–W4，
+  team-lead 已定义 W5）；主理人常驻核心体积按实测 38254B→38011B 更新为 37.1KB。
+
+### Fixed
+
+- **P0-4 读端三态收口**：`tests/test_read_endpoints.py` 从 2 failed 修到 10 passed。
+  负向用例原只断言 rc=2，会把 argparse 用法错误伪装成「读端立红」；现要求 stderr
+  同时出现脚本的「读取失败（判据未执行）」标记。静态扫描收窄到已收口脚本，
+  其余历史裸读由债务封顶（85）约束只减不增。README 同步适用脚本范围。
+- **N-07 / N-08 / P1-8 CI**：分项数改动态解析（实测 29=8+9+8+4，原 echo 把
+  contract/merge 写反）；声明数改动态解析（原硬编码 93，实测 172）；
+  P1 / appeal / M3 三个 step 补 `set -eo pipefail`。
+- **NEW-01 分发包剪枝**：`package_release.sh` 追加 `receipts/` / `rubric` /
+  `.pending-preview-session` 排除，`tests/test_package_release.py` 增谓词自检负控制。
+- **NEW-03 退出码语义**：`scripts/stt.py` 新增 `_merge_rc()`（数值最大者胜出，
+  2 优先于 1），三处串联点收敛；修复 `rc = rc or c` 把「判据未执行」掩盖成
+  「内容不合规」的真语义缺陷，同时保留两行式避免短路。
+- **NEW-04 角色口径**：`references/role-assembly.md` 声明「默认构成非门禁 3.3 判据」，
+  消除 §2「3 视角」与 §5「两固定视角」被误读为硬约束的张力。
+- **审-P1-6 / P1-7 / P2-3**：学段豁免目录改为段边界匹配（`s+'/'`），避免前缀过宽；
+  字数判据依赖不可用时 exit 2 而非静默跳过（fail-closed）；D7 契约读端改走统一 `_read()`。
+- **P0-5 负向验证元护栏**：`tests/fixtures/gate_negatives/cases/` 40 个夹具
+  （30 应立红 / 10 不应立红），`tests/test_negative_controls.py` 42 passed；
+  直接复用 5 个生产谓词，禁止测试内复制判定逻辑；M-3(c) 实测 30 ≥ 26。
+- **R-11 门禁 3.1/3.4 执行体**：新增 `scripts/_gate_criteria.py`（6 个共享谓词），
+  `assemble_sections.py` 改调同一谓词；`check_gate_produce.py` 判据 5→11，
+  增 G3.1a（默认 WARN，`--strict` 转 FAIL）、G3.4a–d、G3.5（无 checklist 为 N/A）。
+- **集成回归**：负控制坏字节夹具曾被 4 个全仓扫描门禁当活资产读，打断 `run_all.py`；
+  扫描面统一排除 `tests/fixtures/`，负控制测试改为复制夹具到临时目录再调生产判据。
+- **低效冗余**：`check_cross_chapter.check_terms()` 原本在内层 alias 循环反复调用
+  纯函数 `strip_code(text)`；改为按章预计算一次，判定口径零变化。
+
+### Tests
+
+- `python3 -m pytest tests/ -q`：655 passed, 3 skipped。
+- `python3 tests/run_all.py --fast`：全绿；`python3 -m pyflakes scripts/ tests/`：0 告警。
+- 版本自洽：8 处声明 + `skills/SKILL_CHANGELOG.md` 登记；CI workflow 语法解析通过。
+
+### 待审核（本轮未施工）
+
+- **NEW-02** R-12：`skills/textbook-pipeline-workflow/SKILL.md:522` 声称节级自查覆盖
+  标签/字数/编号/交叉引用，实现只覆盖标签与图位格式；红道，须走完整惯例链。
+- **NEW-05** D8 扫描面未含 `.github/workflows/*.yml`；扩面会改变门禁行为，需先定自指豁免。
+- **P0-2 / P0-3 / P0-6**：引用访问状态 A1–A5、W6 `write-patch` 路由、术语表 SSOT 归属；
+  均为红道，待用户批准后同批施工。
+- 提版后 tag / Release / 宿主安装态 cache 同步：tag 随本版发布，宿主 cache 同步需用户确认。
+
 ## [2.20.9] — 2026-12-03 ★门禁 3.3 补执行体 + 门禁 1/2 接入 CI 与 run_all（P0-1 + P0-2）
 
 > 管家节点指令：按审计报告 §四 P0 清单，把 **P0-1（门禁 3.3 补机械执行体）与 P0-2

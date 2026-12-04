@@ -262,10 +262,21 @@ jobs:
       # 他人合法产物被误判越界、术语滑窗噪声），不是编造的假想问题。
       - name: P1 批次门禁（调度/契约/合并链 正负双向）
         run: |
-          set -e
+          set -eo pipefail
           python3 -m pip install --quiet pytest
-          python3 -m pytest tests/test_scheduler.py -v
-          echo "[OK] P1 批次门禁通过（29 用例：scheduler 8 + contract 8 + merge 9 + 并发度 4）"
+          python3 -m pytest tests/test_scheduler.py -v | tee /tmp/stt-p1-tests.log
+          # N-07 修复：分项与总数一律从 pytest 实测输出解析，禁止硬编码。
+          # 病史：原 echo 写「contract 8 + merge 9」，实测为 contract 9 + merge 8，
+          # 总数 29 虽对但分项写反，且数字漂移无机械守护。
+          n=$(grep -oE '[0-9]+ passed' /tmp/stt-p1-tests.log | tail -1 | grep -oE '[0-9]+')
+          n_sched=$(grep -cE '::test_scheduler_' /tmp/stt-p1-tests.log || true)
+          n_contract=$(grep -cE '::test_contract_' /tmp/stt-p1-tests.log || true)
+          n_merge=$(grep -cE '::test_merge_' /tmp/stt-p1-tests.log || true)
+          n_conc=$(grep -cE '::test_concurrency_' /tmp/stt-p1-tests.log || true)
+          [ -n "$n" ] || { echo "无法解析 pytest 用例数（判据可能空转）"; exit 2; }
+          [ "$((n_sched + n_contract + n_merge + n_conc))" = "$n" ] || {
+            echo "分项合计 $n_sched/$n_contract/$n_merge/$n_conc ≠ 总数 $n（用例归类漂移）"; exit 2; }
+          echo "[OK] P1 批次门禁通过（$n 用例：调度 $n_sched + 契约 $n_contract + 合并 $n_merge + 并发度 $n_conc）"
 
       # 学科中立性门禁（ADR-02 判据层学科化，2026-11-01 批次 B3）：
       # 五项判据执行体（术语表/八要素/审查基准/数值触发词/跨章正则）已下沉 profile，
@@ -911,7 +922,7 @@ jobs:
       # 判据 A1 口径断言：申诉 context_refs ⊆ 原 evidence → 主理人不受理（文档口径 + 键不落盘证明）。
       - name: 申诉通道冒烟（#70 appeal 键隔离正反双向）
         run: |
-          set -e
+          set -eo pipefail
           WR=/tmp/stt-appeal
           rm -rf "$WR"; mkdir -p "$WR/运行态"
           # 正向①：同一 appeal| 键写两次（判据 A2：申诉 ≤1 次，第 2 次即申诉已用）
@@ -1128,15 +1139,21 @@ jobs:
       # M3 声明↔实现反查（B6）：文档声明「由 X 拦截/由 Y 生成」必须能反查到实现行
       - name: M3 声明与行为解耦校验（check_declaration TECH_DEBT=0）
         run: |
-          set -e
+          set -eo pipefail
           python3 scripts/check_declaration.py --out /tmp/stt-tech-debt.md | tail -4
           python3 - <<'PY'
-          import subprocess, sys
+          import re, subprocess, sys
           p = subprocess.run([sys.executable, "scripts/check_declaration.py", "--strict"],
                              capture_output=True, text=True)
           assert p.returncode == 0, p.stdout + p.stderr
           assert "TECH_DEBT=0" in p.stdout, p.stdout
-          print("M3 PASS: 93 条声明全部可反查（B-12 类虚构职责已被拦截并修正）")
+          # N-08 修复：声明数从执行体 stdout 动态解析，禁止硬编码。
+          # 病史：原写死 93，实测 172，漂移 79 且无任何门禁守护。
+          m = re.search(r"扫描声明\s*(\d+)\s*条", p.stdout)
+          assert m, f"无法从 check_declaration 输出解析声明数: {p.stdout[-300:]}"
+          n_decl = int(m.group(1))
+          assert n_decl > 0, "声明数为 0——判据可能空转（SCAN_GLOBS/正则失效）"
+          print(f"M3 PASS: {n_decl} 条声明全部可反查（B-12 类虚构职责已被拦截并修正）")
           PY
 
       # CS 教材章跨学科端到端（ADR-02 判据层学科化，2026-11-01 批次 B3）：

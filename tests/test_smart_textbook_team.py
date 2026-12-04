@@ -808,6 +808,13 @@ def check_executability(ck, expert_dir):
     typo = []
     for dirpath, dirnames, filenames in os.walk(expert_dir):
         dirnames[:] = [d for d in dirnames if d != ".git"]
+        # 集成回归修复（2026-12-04）：P0-5 负向元护栏在 tests/fixtures/
+        # gate_negatives/cases/ 下有意放置非法 UTF-8 / 断链 / 假 frontmatter
+        # 夹具——它们是判据输入，不是活资产，不得被全仓扫描类判据解析。
+        # 与 tests/run_all.py:32-43「夹具一律落临时目录/外部工作区，避免被
+        # 静态契约、学科中立、链接核验扫到」纪律同口径。
+        if os.path.basename(dirpath) == "tests":
+            dirnames[:] = [d for d in dirnames if d != "fixtures"]
         for fn in filenames:
             if fn.endswith(".md"):
                 try:

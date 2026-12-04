@@ -15,6 +15,10 @@ check_gate_design.py — 门禁 1（SPECIFY 后 · 教学设计完整性）确�
        作为检索锚定的基准（team-lead Phase B「必含知识块锚区块」）。
 
 退出码：0 全部 PASS（可含 WARN）/ 1 存在 FAIL / 2 输入缺失或判据自身失效
+
+★读端契约（P0-4，2026-12-04）：走 `_common.read_text()` 三态契约。
+  读不出（权限 / 非 UTF-8 / 误传目录）⇒ 抛 ReadError ⇒ main 转 exit 2
+  「判据未执行」，不得降级为空串放行（空串 ⇒ 三条判据零命中 ⇒ 假绿）。
 """
 from __future__ import annotations
 
@@ -23,6 +27,9 @@ import json
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import ReadError, read_text  # noqa: E402  F3/P0-4：读端 SSOT
 
 RE_SCOPE_HEAD = re.compile(r"^#{1,6}\s*.*?(知识域|知识范围|knowledge_scope).*?$", re.I | re.M)
 RE_SCOPE_KV = re.compile(r"^\s*(知识域|知识范围|knowledge_scope)\s*[:：]\s*(.+)$", re.I)
@@ -46,7 +53,11 @@ def check(design_path: str) -> dict:
     if not p.is_file():
         return {"ok": False, "exit": 2, "criteria": [],
                 "error": f"设计文件不存在：{design_path}"}
-    text = p.read_text(encoding="utf-8")
+    # 读端三态：None=不存在（上面已判 exit 2）；读不出 ⇒ ReadError 上抛
+    text = read_text(p)
+    if text is None:
+        return {"ok": False, "exit": 2, "criteria": [],
+                "error": f"设计文件不存在：{design_path}"}
     results = []
 
     # G1.1 knowledge_scope 非空
@@ -105,7 +116,12 @@ def main() -> int:
     ap.add_argument("--json", action="store_true", help="输出 JSON")
     args = ap.parse_args()
 
-    rep = check(args.design)
+    try:
+        rep = check(args.design)
+    except ReadError as e:
+        # 读不出 ⇒ 判据未执行（exit 2），不得当成「0 项未通过」伪装成全过
+        sys.stderr.write(f"[check_gate_design] 读取失败（判据未执行）：{e}\n")
+        return 2
     # 输入缺失必须显式报错并退出 2，禁止落到空 criteria 上打印「0 项未通过」
     # ——那会把「判据没跑」在文字上伪装成「判据全过」（静默吞错）。
     if "error" in rep:

@@ -16,7 +16,13 @@ check_cross_refs.py — 跨 skill 章节号/节名引用一致性拦截（★M5 
     `^## {N}.` 或 `^### {N}.{M}` 开头标题
 豁免：SKILL_CHANGELOG.md（历史流水）、vendor/、引用自身文件。
 
-退出码：0 全部可解析 | 1 存在死链 | 2 用法错误
+退出码：0 全部可解析 | 1 存在死链 | 2 用法错误 / 输入读不出（判据未执行）
+
+★读端契约（P0-4，2026-12-04）：走 `_common.read_text()` 三态契约。
+  旧实现两处 `except OSError: continue` / `return []`——**读不出（权限 / 非 UTF-8）
+  的引用方被静默跳过、被引文件被静默当成「无标题」⇒ 死链零命中 ⇒ 门禁绿灯**，
+  正是本仓最典型的假绿形态。现在读不出 ⇒ 抛 ReadError ⇒ main 转 exit 2
+  「判据未执行」，绝不降级为空串放行。
 ==============================================================================
 """
 from __future__ import annotations
@@ -26,6 +32,9 @@ import json
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import ReadError, read_text  # noqa: E402  F3/P0-4：读端 SSOT
 
 SCAN_DIRS = ("skills", "agents", "references")
 SELF = "scripts/check_cross_refs.py"
@@ -40,9 +49,13 @@ HEADING_RE = re.compile(r"^(#{2,4})\s*(.+?)\s*$", re.M)
 
 
 def _headings(path: Path) -> list[str]:
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
+    """取被引文件的标题列表。
+
+    ★读端三态：读不出（权限 / 非 UTF-8）抛 ReadError（不再 `except OSError: return []`
+    ——那会把「读不出」伪装成「该文件没有标题」⇒ 死链判据零命中 ⇒ 假绿）。
+    """
+    text = read_text(path)
+    if text is None:
         return []
     return [m.group(2) for m in HEADING_RE.finditer(text)]
 
@@ -82,10 +95,11 @@ def check(root: Path) -> tuple[list[dict], int]:
             rel = p.relative_to(root).as_posix()
             if rel == SELF or p.name in SKIP_FILES:
                 continue
-            try:
-                text = p.read_text(encoding="utf-8")
-            except OSError:
-                continue
+            # ★读端三态：读不出 ⇒ 抛 ReadError（不再 `except OSError: continue`
+            #   ——那会**跳过引用方**：它的引用根本没被检查过 ⇒ 死链零命中 ⇒ 假绿）。
+            text = read_text(p)
+            if text is None:
+                continue        # 扫描后消失（竞态）⇒ 已不在扫描面内，不构成漏检
             for m in REF_RE.finditer(text):
                 ref_file, target = m.group(1), PAREN_NOTE_RE.sub("",
                                                                  m.group(2).strip()).strip()
@@ -112,7 +126,12 @@ def main() -> int:
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
     root = Path(args.root).expanduser()
-    refs, dead = check(root)
+    try:
+        refs, dead = check(root)
+    except ReadError as e:
+        # 读不出 ⇒ 判据未执行（exit 2），不得当成「零死链」放行
+        sys.stderr.write(f"[check_cross_refs] 读取失败（判据未执行）：{e}\n")
+        return 2
     if args.json:
         print(json.dumps({"refs": len(refs), "dead": dead, "items": refs},
                          ensure_ascii=False, indent=2))

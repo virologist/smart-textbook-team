@@ -21,7 +21,11 @@ check_md_links.py — 包内 Markdown 链接与路径引用核验（v2.18.1 新�
      skills/SKILL_CHANGELOG.md、docs/00_archive/ —— 历史流水照抄旧引用属
      免疫内容（与 doc_consistency D1 免疫口径一致）
 
-退出码：0 = 全部通过 | 1 = 存在真实断链
+退出码：0 = 全部通过 | 1 = 存在真实断链 | 2 = 输入读不出（判据未执行）
+
+★读端契约（P0-4，2026-12-04）：走 `_common.read_text()` 三态契约。
+  读不出（权限 / 非 UTF-8）⇒ 抛 ReadError ⇒ main 转 exit 2「判据未执行」，
+  不得降级为空串放行（空串 ⇒ 零命中 ⇒ 断链判据假绿）。
 
 用法：python3 scripts/check_md_links.py [--json]
 """
@@ -30,6 +34,9 @@ import json
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import ReadError, read_text  # noqa: E402  F3/P0-4：读端 SSOT
 
 # 历史留档（免疫）：这些文件里的旧引用不核验
 IMMUNE_FILES = {"CHANGELOG.md", "SKILL_CHANGELOG.md"}
@@ -40,7 +47,10 @@ IMMUNE_DIR_PREFIXES = ("docs/2026-", "tests/fixtures/", "04-test/")
 # 运行态目录（agent-harness-expert SOP 项目级状态机/wiki 底座）不属包文档，不参与核验
 # （2026-11-20 复测：.harness-kb/learnings.md 跨包引用 agents/_harness_kb_init.py 造成假断链）
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", "node_modules", "docs/00_archive",
-             ".harness-kb", ".wiki-creator"}
+             ".harness-kb", ".wiki-creator",
+             # 集成回归修复（2026-12-04）：负控制夹具含故意构造的坏 UTF-8 与
+             # 断链，属判据输入而非包文档；负向测试复制夹具到 tmp 后仍正常立红。
+             "fixtures"}
 PATH_PREFIXES = ("skills/", "references/", "agents/", "scripts/", "docs/", "vendor/")
 EXTS = (".md", ".py", ".sh", ".ps1", ".json", ".yml", ".yaml")
 
@@ -77,7 +87,10 @@ def check_links(pkg_root: Path) -> dict:
     for md in md_files:
         rel_md = md.relative_to(pkg_root).as_posix()
         immune = _is_immune(rel_md)
-        text = md.read_text(encoding="utf-8")
+        # ★读端三态：读不出 ⇒ 抛 ReadError（不再裸 read_text 的裸异常/降级空串）
+        text = read_text(md)
+        if text is None:
+            continue        # 扫描后消失（竞态）⇒ 已不在扫描面内，不构成漏检
 
         # ① markdown 链接
         for m in MD_LINK.finditer(text):
@@ -124,7 +137,11 @@ def main() -> int:
     ap.add_argument("--pkg-root", default=str(Path(__file__).resolve().parent.parent))
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
-    result = check_links(Path(args.pkg_root).resolve())
+    try:
+        result = check_links(Path(args.pkg_root).resolve())
+    except ReadError as e:
+        sys.stderr.write(f"[check_md_links] 读取失败（判据未执行）：{e}\n")
+        return 2
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:

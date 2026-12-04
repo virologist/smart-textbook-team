@@ -52,19 +52,17 @@ from pathlib import Path
 
 from _profile_loader import read_discipline, load_section7
 from _common import log  # B4/B5：统一日志通道 SSOT
+# R-11：3.1 行级口径的唯一实现上提到 _gate_criteria，节级与整章闸口共用同一谓词
+from _gate_criteria import find_untagged_data_lines, find_invalid_fig_slot_numbers  # noqa: E402
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 TRACE_TIMEOUT_S = 30
 
 RE_SECTION_FILE = re.compile(r"^(\d+(?:\.\d+)?)\.md$")
-RE_DATA_TAG = re.compile(r"\[(?:实|估|引|待核实)")
-RE_FIG_SLOT = re.compile(r"\[图\s*\d+-\d+[：：]")
-# 通用数值信号（兜底）：任何「数字+百分比」陈述都算数值陈述、必须带数据标签。
-# 学科触发词另从 profile §7 加载（B3，ADR-02）——旧实现把 11 个兽医指标写死，
-# 非兽医学科（计算机/法学）的数值陈述恒绿（C-05 病灶）。
-RE_PERCENT = re.compile(r"\d+(?:\.\d+)?\s*[%％]")
+# R-11：数据标签行级判定与图位格式判定已上提到 _gate_criteria.py（SSOT）。
+# 通用数值信号（兜底）：任何「数字+百分比」陈述都算数值陈述、必须带数据标签；
+# 学科触发词仍从 profile §7 加载（B3，ADR-02），由 self_check_section 传入谓词。
 RE_FRONTMATTER = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.S)
-RE_HEADING_LINE = re.compile(r"^\s{0,3}#{1,6}\s")
 
 
 def strip_frontmatter(text: str) -> tuple[str, str]:
@@ -114,17 +112,14 @@ def self_check_section(path: Path, sec_no: str, triggers: list[str] | None = Non
     _fm, body = strip_frontmatter(text)
     # 标签完整率：数值触发词陈述必须带标签（简化口径：触发词所在行无任一标签即报）。
     # 触发 = 学科触发词（profile §7）命中 或 通用百分比数值信号命中。
+    # 判定谓词 SSOT = _gate_criteria.find_untagged_data_lines（整章闸口共用同一把尺）。
     triggers = triggers or []
-    for i, line in enumerate(body.splitlines(), 1):
-        if RE_HEADING_LINE.match(line):
-            continue  # 标题行不是陈述
-        hit = any(t and t in line for t in triggers) or bool(RE_PERCENT.search(line))
-        if hit and not RE_DATA_TAG.search(line):
-            problems.append(f"{sec_no} 行{i}: 数值触发词陈述缺 [实]/[估]/[引]/[待核实] 标签")
+    for i in find_untagged_data_lines(body, triggers):
+        problems.append(f"{sec_no} 行{i}: 数值触发词陈述缺 [实]/[估]/[引]/[待核实] 标签")
     # 图表位编号一致性：图位章号无须在此校验（整章门禁 3.4 管），但格式须合法
-    for m in re.finditer(r"\[图\s*([^\]：:]{1,8})[：:]", text):
-        if not re.fullmatch(r"\d+-\d+", m.group(1).strip()):
-            problems.append(f"{sec_no}: 图位编号格式非法: [{m.group(1)}]")
+    # 判定谓词 SSOT = _gate_criteria.find_invalid_fig_slot_numbers。
+    for raw in find_invalid_fig_slot_numbers(text):
+        problems.append(f"{sec_no}: 图位编号格式非法: [{raw}]")
     return problems
 
 

@@ -23,6 +23,13 @@ writer 单视角写正文，易在领域术语、体例规范、学段适配三�
 | 编辑 | `textbook-senior-editor` | 教材资深编辑 | 术语一致性、引用格式、段落节奏 |
 | 学段 | `vocational-edu-adapter` | 学段适配（按 audience 档） | 学段可消化性、公式最小化、案例密度 |
 
+> **边界声明（v2.0.1，2026-12-04）**：本表与 §5 算法中的「3 视角 / 两个固定视角」是**写作侧的默认构成建议**，
+> **不是门禁 3.3 的机械判据**。`scripts/check_gate_produce.py` 的 G3.3a–e 只校验角色声明非空、
+> `role_id` 为 kebab-case、`role_name` 非空、`examines` ≥1 项且元素非空；**不校验角色数量、不校验是否包含
+> 两个固定视角**。单角色声明可通过 G3.3，这是当前有意行为（避免存量 draft 集体变红、避免把「写作建议」
+> 误升格为「硬门禁」）。若未来要升格为硬判据，须走红道：先改本节 + `member-contracts.json` +
+> `check_gate_produce.py` 判据，再补负向回归用例，**不得**只在测试里加断言。
+
 ## 3. 4 维 examines 规范（examiner R2 兜底基准 · SSOT）
 
 > **本节是 4 维规范的唯一权威源（SSOT）**。quality-examiner.md 中的同形表格是执行副本；

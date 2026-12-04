@@ -101,8 +101,9 @@ def test_valid_roles_pass():
 
     rep = CGP.check(str(p))
     assert rep["ok"] is True and rep["exit"] == 0
-    assert [c["id"] for c in rep["criteria"]] == [
-        "G3.3a", "G3.3b", "G3.3c", "G3.3d", "G3.3e"]
+    # R-11：G3.3a–e 不变，报告新增 G3.1a / G3.4a–d / G3.5 三条族判据
+    # 判据条数动态取 NAMES，避免新增判据后再次出现硬编码漂移
+    assert [c["id"] for c in rep["criteria"]] == list(CGP.NAMES)
     assert "3 个角色" in _crit(rep, "G3.3a")["detail"]
 
 
@@ -131,16 +132,15 @@ def test_single_examines_item_passes():
 
 
 def test_json_output_shape():
-    """--json 输出可解析且含五条判据（汇总层 stt.py 依赖结构化输出）。"""
+    """--json 输出可解析且含 11 条判据（汇总层 stt.py 依赖结构化输出）。"""
     import json
     b = _setup()
     p = _write(GOOD, b)
     r = _cli(p, ["--json"])
     assert r.returncode == 0, _out(r)
     rep = json.loads(r.stdout)
-    assert rep["ok"] is True and rep["total"] == 5
-    assert {c["id"] for c in rep["criteria"]} == {
-        "G3.3a", "G3.3b", "G3.3c", "G3.3d", "G3.3e"}
+    assert rep["ok"] is True and rep["total"] == len(CGP.NAMES)
+    assert {c["id"] for c in rep["criteria"]} == set(CGP.NAMES)
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -501,3 +501,173 @@ def test_empty_frontmatter_fails_a():
     assert rep["exit"] == 1
     assert _crit(rep, "G3.3a")["pass"] is False
     assert "角色团" in _crit(rep, "G3.3a")["detail"]
+
+
+# ══════════════════════════════════════════════════════════════════════
+# R-11：G3.1a / G3.4a–d / G3.5 新增判据（正负双向 + strict 开关差异）
+# ══════════════════════════════════════════════════════════════════════
+
+BAD_TAG = GOOD + "\n死亡率 12%，该陈述没有任何数据标签。\n"
+CHECKLIST = """# 标准条目清单
+
+| 条目ID | 知识点 | 能力等级(Bloom) | 原文条款锚 | 验收判据 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| STD-1 | 知识点一 | 记忆 | §1.1 | grep 正文 | 待覆盖 |
+| STD-2 | 知识点二 | 理解 | §1.2 | grep 正文 | 待覆盖 |
+"""
+REPORT_PARTIAL = """# 成稿勾稽报告
+
+| 条目ID | 覆盖状态(已覆盖/部分/缺失/不适用) | 证据位置 | 说明 |
+| --- | --- | --- | --- |
+| STD-1 | 已覆盖 | §1.1 | 已核 |
+"""
+
+
+def _json_crit(r: subprocess.CompletedProcess, cid: str) -> dict:
+    """从 CLI --json 输出取判据（验证 CLI 与 API 同一口径）。"""
+    import json
+    rep = json.loads(r.stdout)
+    for c in rep["criteria"]:
+        if c["id"] == cid:
+            return c
+    raise AssertionError(f"CLI JSON 缺判据 {cid}：{[c['id'] for c in rep['criteria']]}")
+
+
+def test_g31_warn_by_default_fail_under_strict():
+    """坏 draft（数值陈述无标签）：默认 WARN 不阻塞；--strict 立红且 G3.1a FAIL。"""
+    b = _setup()
+    p = _write(BAD_TAG, b)
+
+    default = _cli(p, ["--json"])
+    assert default.returncode == 0, _out(default)
+    c = _json_crit(default, "G3.1a")
+    assert c["pass"] is False and c["level"] == "WARN", c
+    assert "数据标签" in c["detail"]
+
+    strict = _cli(p, ["--json", "--strict"])
+    assert strict.returncode == 1, _out(strict)
+    c_strict = _json_crit(strict, "G3.1a")
+    assert c_strict["pass"] is False and c_strict["level"] == "FAIL", c_strict
+
+    rep = CGP.check(str(p), strict=True)
+    assert rep["ok"] is False and rep["exit"] == 1
+    assert _crit(rep, "G3.1a")["pass"] is False
+    text_run = _cli(p, ["--strict"])
+    assert "[FAIL] G3.1a" in text_run.stdout, text_run.stdout
+
+
+def test_new_criteria_all_green_on_valid_draft():
+    """合法 draft：G3.1a / G3.4a–d 全 PASS，G3.5 缺席 ⇒ N/A PASS，rc=0。"""
+    b = _setup()
+    p = _write(GOOD, b)
+    r = _cli(p, ["--json"])
+    assert r.returncode == 0, _out(r)
+    assert _json_crit(r, "G3.1a")["pass"] is True
+    for cid in ("G3.4a", "G3.4b", "G3.4c", "G3.4d"):
+        assert _json_crit(r, cid)["pass"] is True, cid
+    g35 = _json_crit(r, "G3.5")
+    assert g35["pass"] is True and g35["level"] == "N/A", g35
+
+
+def test_g31_shares_section_level_predicate():
+    """同源断言：同一无标签正文行使节级 self_check_section 与整章 G3.1a 同时立红。"""
+    import assemble_sections as AS
+    b = _setup()
+    sec = b / "1.1.md"
+    sec.write_text("死亡率 12%，该陈述没有任何数据标签。\n", encoding="utf-8")
+    problems = AS.self_check_section(sec, "1.1", [])
+    assert any("行1" in x and "标签" in x for x in problems), problems
+
+    p = _write(BAD_TAG, b)
+    rep = CGP.check(str(p), triggers=[])
+    assert _crit(rep, "G3.1a")["pass"] is False
+
+
+def test_g34a_missing_figure_caption_fails():
+    """图位无对应题注 ⇒ rc=1 + G3.4a FAIL（复用 4.2a-图）。"""
+    b = _setup()
+    p = _write(GOOD + "\n[图 1-1：孤图]\n正文结束。\n", b)
+    r = _cli(p, ["--json"])
+    assert r.returncode == 1, _out(r)
+    c = _json_crit(r, "G3.4a")
+    assert c["pass"] is False and "缺题注的图位" in c["detail"], c
+
+
+def test_g34b_figure_caption_gap_fails():
+    """图题注 1-1 → 1-3 跳号 ⇒ rc=1 + G3.4b FAIL（复用 4.2b-图）。"""
+    b = _setup()
+    p = _write(GOOD + """
+[图 1-1：首图]
+图 1-1 首图
+[图 1-3：末图]
+图 1-3 末图
+""", b)
+    r = _cli(p, ["--json"])
+    assert r.returncode == 1, _out(r)
+    c = _json_crit(r, "G3.4b")
+    assert c["pass"] is False and "断号处" in c["detail"], c
+    assert _json_crit(r, "G3.4a")["pass"] is True, "图位题注对应不应被误判失败"
+
+
+def test_g34c_missing_table_caption_fails():
+    """表位无对应题注 ⇒ rc=1 + G3.4c FAIL（复用 4.2a-表）。"""
+    b = _setup()
+    p = _write(GOOD + "\n[表 2-1：孤表]\n正文结束。\n", b)
+    r = _cli(p, ["--json"])
+    assert r.returncode == 1, _out(r)
+    c = _json_crit(r, "G3.4c")
+    assert c["pass"] is False and "缺题注的表位" in c["detail"], c
+
+
+def test_g34d_table_caption_gap_fails():
+    """表题注 2-1 → 2-3 跳号 ⇒ rc=1 + G3.4d FAIL（复用 4.2b-表）。"""
+    b = _setup()
+    p = _write(GOOD + """
+[表 2-1：首表]
+表 2-1 首表
+[表 2-3：末表]
+表 2-3 末表
+""", b)
+    r = _cli(p, ["--json"])
+    assert r.returncode == 1, _out(r)
+    c = _json_crit(r, "G3.4d")
+    assert c["pass"] is False and "断号处" in c["detail"], c
+
+
+def test_g35_checklist_missing_entry_fails():
+    """有 checklist 但 alignment_report 少勾稽 STD-2 ⇒ rc=1 + G3.5 FAIL。"""
+    b = _setup()
+    p = _write(GOOD, b)
+    ck = b / "standards_checklist.md"
+    ar = b / "alignment_report.md"
+    ck.write_text(CHECKLIST, encoding="utf-8")
+    ar.write_text(REPORT_PARTIAL, encoding="utf-8")
+    r = _cli(p, ["--json", "--checklist", str(ck), "--alignment-report", str(ar)])
+    assert r.returncode == 1, _out(r)
+    c = _json_crit(r, "G3.5")
+    assert c["pass"] is False and "STD-2" in c["detail"], c
+
+
+def test_g35_checklist_without_report_fails():
+    """有 checklist 但 alignment_report 不存在 ⇒ rc=1 + G3.5 FAIL（禁止默认放行）。"""
+    b = _setup()
+    p = _write(GOOD, b)
+    ck = b / "standards_checklist.md"
+    ck.write_text(CHECKLIST, encoding="utf-8")
+    r = _cli(p, ["--json", "--checklist", str(ck),
+                 "--alignment-report", str(b / "missing_report.md")])
+    assert r.returncode == 1, _out(r)
+    c = _json_crit(r, "G3.5")
+    assert c["pass"] is False and "alignment_report" in c["detail"], c
+
+
+def test_g35_no_checklist_is_na_and_passes():
+    """无 checklist ⇒ G3.5 判 N/A、pass=True 且 rc=0（不得误判失败）。"""
+    b = _setup()
+    p = _write(GOOD, b)
+    r = _cli(p, ["--json"])
+    assert r.returncode == 0, _out(r)
+    c = _json_crit(r, "G3.5")
+    assert c["pass"] is True and c["level"] == "N/A" and "无" in c["detail"], c
+    text_run = _cli(p)
+    assert "[N/A] G3.5" in text_run.stdout, text_run.stdout

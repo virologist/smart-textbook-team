@@ -83,7 +83,10 @@ SKIP_DIRS = {'.git', '.pytest_cache', 'node_modules', '__pycache__', '.venv',
              # 旧审计报告等）。同理——归档照抄原文是证据要求。2026-11-30 v2.20.3
              # 归并 CHANGELOG 6 个历史 Unreleased 段时暴露该需求（归档内含
              # 「VERIFY-R4 → PROOFREAD-R4」等相位更名对照，被误判为活文档错误）。
-             '00_archive'}
+             '00_archive',
+             # 集成回归修复（2026-12-04）：tests/fixtures/ 是负向元护栏的判据
+             # 输入库，含故意构造的非法 UTF-8 夹具，不是活文档，不得扫描。
+             'fixtures'}
 SKIP_FILES = {'CHANGELOG.md', 'SKILL_CHANGELOG.md'}
 IGNORE_MARK = 'phase-consistency:ignore'
 
