@@ -3,6 +3,35 @@
 All notable changes to **smart-textbook-team** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.21.1] — 2026-12-04 ★CI 检出夹具丢失修复 + 宿主安装态同步
+
+> 触发：v2.21.0 推送后 GitHub Actions run `47251673951` **failure**
+> （`pytest 全量回归` step：3 failed / 652 passed）。
+
+### Fixed
+
+- **CI 检出夹具丢失（P0 集成回归）**：`tests/fixtures/gate_negatives/cases/`
+  下 `md_empty_dir` / `xref_empty_dir` 是空目录，**git 不跟踪空目录**——
+  本地工作树存在故 655 passed 全绿，push 后 CI 干净检出时二者消失，
+  `test_manifest_integrity` + 2 个参数化用例立红。
+  修复：两个目录加 `.gitkeep` 使其可 git 跟踪；`_copy_fixture_to_tmp()`
+  复制到 tmp 时用 `shutil.ignore_patterns('.gitkeep')` 排除，保持真正的空目录语义。
+- **负向元护栏新增守卫**：`test_all_fixtures_are_git_trackable()` 用
+  `git -c core.quotePath=false ls-files` 校验每个 manifest 夹具至少有一个
+  被跟踪文件（中文路径默认 octal 转义会导致假红，故显式关转义）。
+  该守卫把「本地绿 / CI 红」缺口在提交前暴露。
+- **发布链闭环**：v2.21.0 的 tag / GitHub Release（含 4.6M 分发包）与
+  宿主 cache 同步均已完成；`install_state_check --pkg smart-textbook-team`
+  实测 CONSISTENT 216/216。
+
+### Tests
+
+- 修复先红实证：未 `git add` 的 `.gitkeep` 状态下，
+  `test_all_fixtures_are_git_trackable` 精确命中 `md_empty_dir` 立红。
+- 干净 clone（`git clone` 到 `/tmp/stt-ci-sim-20261204`）模拟 CI 检出：
+  `pytest tests/` **656 passed, 3 skipped**；`run_all.py --fast` 全绿；
+  `test_manifest_sync.py` 33/33；pyflakes 0 告警。
+
 ## [2.21.0] — 2026-12-04 ★待办清收 + 负向元护栏 + 门禁 3.1/3.4 执行体 + 目录治理
 
 > 编排：主理人直接施工黄道项，两个独立 worker 并行施工 P0-5 / R-11。
