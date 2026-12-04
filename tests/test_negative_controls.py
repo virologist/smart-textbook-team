@@ -33,6 +33,7 @@ import importlib.util
 import itertools
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -120,7 +121,10 @@ def _copy_fixture_to_tmp(fixture: Path) -> Path:
     d = Path(tempfile.mkdtemp(prefix='stt_negctl_'))
     dst = d / fixture.name
     if fixture.is_dir():
-        shutil.copytree(fixture, dst)
+        # .gitkeep 只为让 git 跟踪空目录而存在；复制到运行时必须排除，
+        # 否则「空目录」夹具变成含文件目录，生产判据语义被悄悄改变。
+        shutil.copytree(fixture, dst,
+                        ignore=shutil.ignore_patterns('.gitkeep'))
     else:
         shutil.copy2(fixture, dst)
     return dst
@@ -226,6 +230,32 @@ def test_manifest_integrity():
             assert (fixture / materialize["source"]).is_file(), (
                 f"{fid}: materialize.source 不存在：{materialize['source']}"
             )
+
+
+def test_all_fixtures_are_git_trackable():
+    """每个夹具必须至少有一个 git 跟踪的文件——空目录在 CI 检出后会消失。
+
+    病灶（v2.21.0 CI run 47251673951）：md_empty_dir / xref_empty_dir
+    本地存在（git 不跟踪空目录，但工作树里还在）⇒ 本地 655 passed；
+    push 后 CI 检出无这两个目录 ⇒ 3 failed。此断言把
+    「本地绿 / CI 红」缺口在提交前暴露。
+    """
+    # core.quotePath=false 必需：git 默认把中文路径输出成
+    # "role_missing_\345\233\242"，与 manifest 里的 UTF-8 id 比对不上 ⇒ 假红。
+    tracked = set(subprocess.check_output(
+        ["git", "-C", str(REPO), "-c", "core.quotePath=false", "ls-files",
+         "tests/fixtures/gate_negatives/"],
+        text=True, encoding="utf-8").splitlines())
+    assert tracked, "git ls-files 对夹具目录返回空——判据空转"
+    for entry in FIXTURES:
+        fid = entry["id"]
+        fixture = _fixture_path(entry)
+        rel = fixture.relative_to(REPO).as_posix()
+        covered = [t for t in tracked if t == rel or t.startswith(rel + "/")]
+        assert covered, (
+            f"{fid}: 夹具 {rel} 未被 git 跟踪——git 不提交空目录，"
+            "CI 检出后夹具消失会造成「本地绿 / CI 红」"
+        )
 
 
 def test_negative_controls_cover_guarded_cases():
