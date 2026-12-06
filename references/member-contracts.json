@@ -52,7 +52,12 @@
       "max_retry": 3,
       "on_partial": "BLOCK",
       "on_timeout": "TIMEOUT",
-      "note": "节级推进模式（>8000 字）下 must_produce 改为 章节/{ch}/sections/{节号}.md —— 由 contract_check.py --mode sections 切换"
+      "note": "节级推进模式（>8000 字）下 must_produce 改为 章节/{ch}/sections/{节号}.md —— 由 contract_check.py --mode sections 切换。★P0-3：write-patch 为 W6 微改通道条件产物（patches/{patch_id}.md），--task-type write-patch 激活；patch 不得直接进 draft，须经 review-patch 微审。",
+      "task_type_required": {
+        "write-patch": [
+          "章节/{ch}/patches/{patch_id}.md"
+        ]
+      }
     },
     "quality-examiner": {
       "role": "质量审查",
@@ -88,6 +93,9 @@
         ],
         "review-section": [
           "章节/{ch}/sections/{节号}.verdict.md"
+        ],
+        "review-patch": [
+          "章节/{ch}/review/patch_verdict.md"
         ]
       },
       "review_duties": {

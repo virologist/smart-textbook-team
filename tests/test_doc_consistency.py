@@ -297,7 +297,8 @@ def test_task_type_count_parsed_from_ssot():
     """D1 的 task_type 数必须来自 router §1 实解析，不得硬编码。"""
     mod = _load_gate(PKG_ROOT)
     count, types = mod.parse_task_type_count(PKG_ROOT)
-    assert count == 22, f"router §1 实解析 {count} 类：{types}"  # ★G3 v2.10=17 → v2.17.0=22（+5 可选增强）
+    assert count == 24, f"router §1 实解析 {count} 类：{types}"  # ★G3 v2.10=17 → v2.17.0=22（+5 可选增强）→ P0-3 W6=24（+write-patch/review-patch）
+    assert "write-patch" in types and "review-patch" in types, "P0-3 W6 微改通道两个 task_type 未进 SSOT"
     assert "review-score" in types and "gap-retrieval" in types
     # B1-3（2026-11-04）：R4+R5 合并派工类型必须在内
     assert "review-proofread-score" in types
@@ -313,8 +314,8 @@ def test_d1_catches_wrong_task_type_count(sandbox_pkg):
     """D1：把「16 类」改回「12 类」必须被拦。"""
     p = sandbox_pkg / "agents" / "smart-textbook-team-team-lead.md"
     t = p.read_text(encoding="utf-8")
-    assert "等 22 类" in t, "前置条件：当前包应写 22 类（v2.17.0 扩容后基线）"
-    p.write_text(t.replace("等 22 类", "等 12 类"), encoding="utf-8")
+    assert "等 24 类" in t, "前置条件：当前包应写 24 类（P0-3 W6 微改通道扩容后基线）"
+    p.write_text(t.replace("等 24 类", "等 12 类"), encoding="utf-8")
 
     failed, items = _run_gate(sandbox_pkg)
     assert "D1" in failed, "D1 未拦住 task_type 计数漂移"
@@ -409,8 +410,8 @@ def test_immune_files_are_skipped(sandbox_pkg):
     p = sandbox_pkg / "README.md"
     t = p.read_text(encoding="utf-8")
     # README 不是免疫文件 → 改它应被 D1 拦
-    assert "22 类 task_type" in t, "前置条件：README 应写 22 类 task_type（v2.17.0 扩容后基线）"
-    p.write_text(t.replace("22 类 task_type", "12 类 task_type"), encoding="utf-8")
+    assert "24 类 task_type" in t, "前置条件：README 应写 24 类 task_type（P0-3 W6 扩容后基线）"
+    p.write_text(t.replace("24 类 task_type", "12 类 task_type"), encoding="utf-8")
     failed, _ = _run_gate(sandbox_pkg)
     assert "D1" in failed, "README 的计数漂移应被拦"
 
@@ -440,8 +441,8 @@ def test_d1_catches_quantifier_form_task_type_count(sandbox_pkg):
     """
     p = sandbox_pkg / "skills" / "task-router" / "SKILL.md"
     t = p.read_text(encoding="utf-8")
-    assert "22 个标准 task_type" in t, "前置条件：SKILL.md:10 应写 22 个标准 task_type"
-    p.write_text(t.replace("22 个标准 task_type", "12 个标准 task_type"),
+    assert "24 个标准 task_type" in t, "前置条件：SKILL.md:10 应写 24 个标准 task_type（P0-3 W6 扩容后基线）"
+    p.write_text(t.replace("24 个标准 task_type", "12 个标准 task_type"),
                  encoding="utf-8")
 
     failed, items = _run_gate(sandbox_pkg)

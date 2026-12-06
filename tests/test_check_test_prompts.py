@@ -482,19 +482,21 @@ def test_T6b_missing_skill_version_fails(sandbox_pkg):
 def test_T6b_stale_skill_version_fails(sandbox_pkg):
     """★T6b 核心反向例：Skill 升版、用例集版本未同步 → 必须判 T6 FAIL。
 
-    真实漂移形态：frontmatter version 升到 1.5.0，用例集仍声明 1.4.0。
+    真实漂移形态：frontmatter version 升到 1.6.0，用例集仍声明 1.5.0。
+    （基线随 v2.22.0 由 1.4.0→1.5.0 成对升级；漂移对相应顺移为 1.5.0→1.6.0，
+    T6b 判据与断言强度不变。）
     """
     sk = Path(sandbox_pkg) / "skills" / "task-router" / "SKILL.md"
-    sk.write_text(sk.read_text(encoding="utf-8").replace("version: 1.4.0", "version: 1.5.0", 1),
+    sk.write_text(sk.read_text(encoding="utf-8").replace("version: 1.5.0", "version: 1.6.0", 1),
                   encoding="utf-8")
     p = _tp(sandbox_pkg, "task-router")
     data = json.loads(p.read_text(encoding="utf-8"))
-    assert data["skill_version"] == "1.4.0"
+    assert data["skill_version"] == "1.5.0"
     _write(p, data)
     res = MOD.run(sandbox_pkg)
     assert not res["ok"], "版本漂移未被拦截 —— T6b 失效"
     assert "T6" in _fail_ids(res)
-    assert any("1.4.0" in f["detail"] and "1.5.0" in f["detail"] for f in res["fails"])
+    assert any("1.5.0" in f["detail"] and "1.6.0" in f["detail"] for f in res["fails"])
 
 
 def test_T6b_synced_skill_version_passes(sandbox_pkg):

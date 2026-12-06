@@ -1,13 +1,13 @@
 ---
 name: task-router
-version: 1.4.0
-description: "Structured task dispatch for the Smart Textbook Team. Defines task_type enum (22 types) with member routing table, confidence scoring, escalation rules, and offline eval harness. Load BEFORE any member dispatch to make task→member routing explicit and auditable. Trigger words: 路由 / dispatch / 派活 / task_type / 谁来做 / 调谁."
+version: 1.5.0
+description: "Structured task dispatch for the Smart Textbook Team. Defines task_type enum (24 types) with member routing table, confidence scoring, escalation rules, and offline eval harness. Load BEFORE any member dispatch to make task→member routing explicit and auditable. Trigger words: 路由 / dispatch / 派活 / task_type / 谁来做 / 调谁."
 ---
 
 # task-router — 结构化任务路由
 
 > 解决"问法歧义→分派错位"问题。把 team-lead 的 6 行关键词路由表升级为 **task_type schema + 决策表 + 置信度升级**。
-> 路由器本质：把"用户口语化问法"映射成 22 个标准 task_type 之一，再查表派活。
+> 路由器本质：把"用户口语化问法"映射成 24 个标准 task_type 之一，再查表派活。
 > （G3 修复 2026-10-31：枚举 13→15——补 review-score（R5 评分）、review-proofread（R4 校稿三件套）两类；
 > 此前 R4b/R5/校稿三件套无 task_type 可路由，被迫错挂 review-citation 或标 custom，路由审计失真。）
 > （B1-3 2026-11-04：枚举 15→16——补 review-proofread-score：R4+R5 合并单次派工，省一次全稿重读。）
@@ -25,13 +25,15 @@ description: "Structured task dispatch for the Smart Textbook Team. Defines task
 
 ---
 
-## 1. task_type 枚举（22 类，SSOT）
+## 1. task_type 枚举（24 类，SSOT）
 
 > （★G3 v2.10：枚举 16→17——补 review-section（节级审查，波次收口检查）；
 > 审查粒度与节级生产对齐：撰写已到节级，审查补上节级轻量轮。）
 > （v2.17.0：枚举 17→22——补 5 类可选增强路由：review-learner / standards-parse /
 > standards-audit / assessment-generate / assessment-review。三名常驻成员均属可选增强，
 > 由主理人按场景 spawn，不改 13 态强制门禁链。）
+> （P0-3：枚举 22→24——补 W6 微改通道两类：`write-patch`（writer 产 patch）+ `review-patch`
+> （examiner 微审）。二者是**条件产物路由**，不新增相位；C-3 保守默认见下方派工纪律。）
 
 | task_type | 中文 | 责任成员 | 输入信号 | 输出契约 |
 |-----------|------|---------|---------|---------|
@@ -57,8 +59,10 @@ description: "Structured task dispatch for the Smart Textbook Team. Defines task
 | `standards-audit` | **成稿课标勾稽**（v2.17.0 可选增强） | standards-alignment | `standards_checklist.md` + `draft.md` | `review/alignment_report.md`（逐条覆盖状态） |
 | `assessment-generate` | **题库生成**（v2.17.0 可选增强） | assessment-designer | 终稿 `draft.md` + `chapter_design.md`（Bloom）+ 题量配额 | `assessment/{题型}.md` + `assessment/bloom_map.md` |
 | `assessment-review` | **题目审题**（v2.17.0，编排决策另派） | quality-examiner | `assessment/` 已产题目 | 题目 R5 同级 verdict（秦不自审，见其分工边界） |
+| `write-patch` | **W6 微改提案**（P0-3；作者确认=红道） | subject-writer | `draft.md` 定点修改需求 + 明确 patch 范围 | `章节/{ch}/patches/{patch_id}.md`（微改提案，**不直接改 draft**；门禁 `scripts/check_patch.py` 过 3.6 四类边界） |
+| `review-patch` | **W6 微改微审**（P0-3；作者确认=红道） | quality-examiner | `patches/{patch_id}.md` + 该节/章 draft | `章节/{ch}/review/patch_verdict.md`（微审 verdict；**不得跳过微审**） |
 
-> **扩展规则**：未覆盖的新场景（23+），按"输入信号"最相似者降级路由，并在 trace `task_type_custom=true` 标记。
+> **扩展规则**：未覆盖的新场景（25+），按"输入信号"最相似者降级路由，并在 trace `task_type_custom=true` 标记。
 
 > **review-section 派工纪律（★G3 v2.10）**：
 > ① 节级审查是**波次收口检查**（PRODUCE 与 VERIFY 之间），**不新增相位**；
@@ -78,6 +82,17 @@ description: "Structured task dispatch for the Smart Textbook Team. Defines task
 > 但 **PROOFREAD 态的标准派工改用 `review-proofread-score`**——单次 spawn 双产出，省一次派工与一次全稿重读。
 > 合并后的**顺序要求**：先 R4 校稿（产出校对后稿）→ 再 R5 对**校对后稿**评分。
 > （此前「R5 评的是校对前稿还是校对后稿」未定义，合并派工顺带消除该歧义——R5 评校对后稿。）
+
+> **W6 微改通道派工纪律（P0-3，C-3 保守默认——写进协议正文）**：
+> ① **作者确认 = 红道**：patch 内容由 subject-writer 提案后，必须经用户/主理人确认
+>    （`references/decision-lanes.md` §3.1 红道全链），不得自动合入；
+> ② **patch 必须经 `review-patch` examiner 微审**，产出 `review/patch_verdict.md`，
+>    **不得直接进 `draft.md`，不得跳过微审**——即使 patch 只改一字也不得绕过；
+> ③ **四类边界由 `scripts/check_patch.py`（门禁 3.6）机械判**：patch 体积 / 标签 /
+>    编号 / 术语越界 ⇒ 自动升级重写，exit≠0；`[实]` 等标签变更一律升级；
+> ④ **产物路径唯一**：`patches/{patch_id}.md` 归 writer、`review/patch_verdict.md` 归
+>    examiner（`references/path-ownership.md` 登记）；越界写入由门禁检出；
+> ⑤ **不新增相位**：W6 是 PRODUCE/VERIFY 间的定点提案回路，`PHASE_ORDER` 23 相位不变。
 
 ---
 
@@ -117,6 +132,8 @@ description: "Structured task dispatch for the Smart Textbook Team. Defines task
 | "审查" / "检查" / "核验"（数据/引用）| `review-citation` |
 | "审查"（结构/深度）| `review-structure` / `review-depth` |
 | "校对" + "评分" / "校稿" + "打分" / "一起审" | `review-proofread-score` |
+| "微改" / "patch" / "改这一小段" / "定点改" | `write-patch` |
+| "审 patch" / "微审" / "patch verdict" | `review-patch` |
 | "图" / "Mermaid" / "SVG" / "chart" | `visual-spec` |
 | 其他模糊问法 | **升级 team-lead** |
 
@@ -190,7 +207,7 @@ description: "Structured task dispatch for the Smart Textbook Team. Defines task
 | "画一张疫区封锁的决策树" | `visual-spec` | 90 |
 | "按 gaps.md 把缺口逐条补证据" | `gap-retrieval` | 90 |
 
-> **v2.18.0 扩容（三可选增强成员实测样本）**：以下 10 条为 22 类枚举扩容后新增路由的实测样本——
+> **v2.18.0 扩容（三可选增强成员实测样本）**：以下 10 条为可选增强成员扩容后新增路由的实测样本——
 > 来源 = 三成员 MD 的「适用场景」原文问法 + W1 runbook 挂载点（★R1/★R2/★R3），非凭空构造。
 
 | 用户问法（原文） | task_type | 置信度 |
@@ -206,6 +223,18 @@ description: "Structured task dispatch for the Smart Textbook Team. Defines task
 | "审一下题库里题面语言难度超没超受众" | `assessment-review` | 85 |
 | "这批 1+X 对接题的考点等级对不对" | `assessment-review` | 85 |
 | "题库里那道题答案错了" | `assessment-review` | 85 |
+
+> **P0-3 W6 微改通道实测样本（§4 补 3 条）**：
+
+| 用户问法（原文） | task_type | 置信度 |
+|-----------------|-----------|--------|
+| "draft 第 3 节有个数值句想定点改一下，出个 patch" | `write-patch` | 90 |
+| "对刚提交的那个 patch 做一次微审" | `review-patch` | 90 |
+| "这处小改动走 W6，先出微改提案" | `write-patch` | 85 |
+
+> **路由优先级约束**：`write-patch`/`review-patch` 含「改」但**不进** `write-revise`
+> ——「patch / 微改 / 定点 / 微审」是 W6 专属信号，命中即路由，不走整章充实；
+> patch 不得直接进 draft（C-3 纪律）。
 
 > **路由优先级约束（与 §2 Step1 触发词表一致）**：
 > ① `standards-parse` vs `retrieval-standard`——「解析/条目/映射」= 傅（本地文档加工）；
@@ -314,6 +343,8 @@ description: "Structured task dispatch for the Smart Textbook Team. Defines task
 
 ## 7. Changelog
 
+- v1.5.0 [2026-12-06] P0-3 W6 微改通道惯例链收口：枚举 22→24，`write-patch`/`review-patch` 两个 task_type 版本登记；version 1.4.0 → 1.5.0（与 test-prompts.json skill_version 成对同步，满足 T6b）
 - v1.0.0 [2026-09-18] 初版：12 task_type 枚举 + 4 步决策算法 + 置信度升级 + 离线 eval harness
 - v1.3.0 [2026-11-05] ★G3：枚举 16→17，新增 `review-section`（节级审查，波次收口检查；<800 字跳过；判据=章级 R2 四维节子集，不新增判据源）；§1 补派工纪律五条
 - v1.4.0 [2026-11-10] 新增「§8 人在回路」小节：把 §2 Step 4 dispatch checklist 与 §3 ESC1–ESC4 升级规则逐条绑定到「停机动作 / 交付物 / 交回谁 / 用户可做的决定」；version 1.3.0 → v1.4.0
+- P0-3 [2026-12-05]（红道施工·版本号待惯例链统一升）：枚举 22→24，补 `write-patch`/`review-patch` W6 微改通道路由；§1 写死 C-3 保守默认（作者确认=红道、patch 必经 examiner 微审、不得直接进正文/跳过微审）；§3 fallback + §4 三条实测样本同步。契约锚：`references/member-contracts.json` 条件产物；门禁：`scripts/check_patch.py`。

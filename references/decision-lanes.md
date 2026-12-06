@@ -16,7 +16,7 @@
 
 | 裁决点 | 所在组件 | 车道 | 归道理由 |
 |--------|---------|------|---------|
-| 节级自查未过 → 拒拼接 | assemble_sections §3.6 步骤② | **绿** | 机械判据（3.1/3.4 节内子集）+ 可逆（writer 重写该节） |
+| 节级自查未过 → 拒拼接 | assemble_sections §3.6 步骤② | **绿** | 机械判据（3.1 节内子集 + 3.4 图位格式；节级可判范围）+ 可逆（writer 重写该节） |
 | contract_check 契约核对（PASS/PARTIAL/MISSING） | contract_check.py | **绿** | 逐项落盘机械核对；PARTIAL 处置仍由主理人按 on_partial 定 |
 | 门禁 4.x 各判据（check_manuscript） | check_manuscript.py | **黄** | 机械可判但 blocking 直接决定返修方向（跨节影响）——检查自动、方向人工 |
 | R2 波次 proposed_verdict | contract_check --wave | **黄** | 脚本给机器建议，`wave_verdict` 主理人落定（计划/授权分离纪律，不放宽） |

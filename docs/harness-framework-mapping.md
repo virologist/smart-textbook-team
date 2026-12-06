@@ -15,12 +15,12 @@
 | H 层 | 本包对应构件 | 落地位置 | 覆盖度 |
 |---|---|---|---|
 | **E 执行循环** | 13 态流水线 + 门禁 3 + 打回上限 + 介入协议（A/B/C/D 根因） | `skills/textbook-pipeline-workflow`、`skills/agent-harness-protocol`、`agents/*team-lead.md` | ✅ 覆盖 |
-| **T 工具注册** | 9 个 skill + 12 个脚本；成员按 task_type 取**最小技能子集**；MCP 工具路径不写死（ToolSearch 现查） | `skills/*/SKILL.md`、`scripts/`、`skills/task-router` | ✅ 覆盖 |
+| **T 工具注册** | 全部 skill 与脚本（数量随版本演进，以仓库实际目录为准，不在本文写死）；成员按 task_type 取**最小技能子集**；MCP 工具路径不写死（ToolSearch 现查） | `skills/*/SKILL.md`、`scripts/`、`skills/task-router` | ✅ 覆盖 |
 | **C 上下文管理** | 上行/下行信封 6 必填 + `context_refs`（相对路径引用而非内联）；黑板 `state_patch`；成员 MD 分层（常驻核心 + 按需 Read 引用文件，控制常驻体积） | `skills/agent-harness-protocol/SKILL.md §信封`、`agents/*.md`（常驻/按需分层）、`references/path-ownership.md` | 🟡 部分（无压缩/蒸馏策略） |
 | **S 状态存储** | `运行态/progress.md`（13 态状态机）+ `运行态/trace.jsonl`（5 埋点）+ checkpoint/resume + `知识库/retrieval` + `学习/候补` | `scripts/progress.py`、`scripts/record_trace.py` | ✅ 覆盖 |
 | **L 生命周期钩子** | BOOTSTRAP 自检 → … → LEARN 沉淀；`install.sh/ps1` 安装期钩子；路径所有权表（谁能写哪个文件） | `skills/learn-protocol`、`references/path-ownership.md` | 🟡 部分（无运行时 pre/post hook 机制） |
-| **V 评估接口** | 门禁 4 判据族（4.0–4.13c）+ R1–R5 审查轮 + `compute_metrics.py` + 4 套测试 + CI 12 步 | `scripts/check_manuscript.py`、`tests/`、`.github/workflows/harness-gate.yml` | ✅ 覆盖（本包最强的一层） |
-| **P 架构范式** | 多智能体编排：主理人 + 5 专职成员 + 串行流水线 + 门禁卡点；「写代码的 ≠ 判代码的」职责隔离 | `agents/`、`skills/multi-agent-patterns` | ✅ 覆盖（形态 C） |
+| **V 评估接口** | 门禁 4 判据族（4.0–4.14f）+ R1–R5 审查轮 + `compute_metrics.py` + 4 套测试 + CI 门禁（步数以 workflow 实测为准，本文不写死） | `scripts/check_manuscript.py`、`tests/`、`.github/workflows/harness-gate.yml` | ✅ 覆盖（本包最强的一层） |
+| **P 架构范式** | 多智能体编排：主理人 + 专职成员团（人数以 `agents/` 实测为准，本文不写死）+ 串行流水线 + 门禁卡点；「写代码的 ≠ 判代码的」职责隔离 | `agents/`、`skills/multi-agent-patterns` | ✅ 覆盖（形态 C） |
 
 **读法**：本包的「13 态」= E 层的**策略库**（预定义执行模式）；「门禁 3/4」横跨 E（何时停）与 V（凭什么停）。
 两边不是同义替换关系——H 框架是**功能分层**，本包是**内容生产域的实例化**。
@@ -34,7 +34,7 @@
 | **五档 token 预算 + 80% 降级** | `budget.tokens_used / tokens_limit`，超 80% 触发降级策略 | E | E 层「防跑飞」三保险（轮次/预算/超时）的预算那一条 |
 | **E1–E5 错误严重分级** | 错误按严重度分级处置（重试/降级/上报/停机） | E | E 层「失败怎么回喂」的**分类恢复表** |
 | **打回计数防逃逸** | 计数键 = `correlation_id + 问题指纹`，跨 task_id 累计，≥2 强制介入 | E | 防「改 task_id 洗计数」——H 框架「原地打转识别」的一种具体检测器 |
-| **门禁 4 判据族（4.0–4.13c）** | 交付前的机械校验：结构/数据/引用/术语/修订态/溯源 | V | V 层「终止条件谁说了算」的答案：**确定性代码说了算**，不是模型自评 |
+| **门禁 4 判据族（4.0–4.14f）** | 交付前的机械校验：结构/数据/引用/术语/修订态/溯源 | V | V 层「终止条件谁说了算」的答案：**确定性代码说了算**，不是模型自评 |
 | **R5 五维质量评分（80 分红线）** | 知识严谨 30% / 前沿 15% / 易懂 25% / 职教适配 20% / 规范 10% | V | 语义级评估，与机械判据并列为双轨 |
 | **职责隔离（writer ≠ examiner）** | 写稿的与判稿的必须是不同 agent | P + V | P 层编排约束，V 层独立性前提 |
 | **路径所有权表** | 每个产物只有一个合法写者 | L + C | 生命周期内的写权限边界 |

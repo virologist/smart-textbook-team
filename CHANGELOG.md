@@ -3,6 +3,54 @@
 All notable changes to **smart-textbook-team** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.22.0] — 2026-12-06 ★红道功能闭环：NEW-02 口径对齐 + P0-2/P0-3/P0-6 三项缺口
+
+> 本轮把已复验的四项红道功能与 R-11 订正统一提版；版本声明（install.sh / install.ps1 /
+> 两个 plugin.json / marketplace.json 两处 / README 三处）与三个 skill 的 frontmatter
+> `version`、用例集 `skill_version` 成对同步，满足 T6b 与 R1–R6 红道登记门禁。
+
+### Added
+
+- **P0-2 引用访问状态分级（A1–A5）**：新增 `references/access-status.md`（SSOT：A1 全文级已核验 /
+  A2 摘要级 / A3 题录级 / A4 合法受限未获取 / A5 不可获取或工具不可用）与独立门禁
+  `scripts/check_access_status.py`（判据 AS-0 可判定性 / AS-1 正文声明==溯源表 /
+  AS-2 A4 受限清单完整登记 / AS-3 A4≠A5 阻塞分级 / AS-4 A4 承载数值禁用；退出码 0/1/2，
+  2=输入/依赖不可用 fail-closed）。保守默认 C-2：A4 默认全部受限、白名单初始为空只增不减、
+  必须受限原因 + 人工签字 + 书末清单登记。**A 级不放宽任何既有零容忍判据**；
+  `citation-verify` 新增「访问状态分级」小节接入，门禁 4.12c/4.12d 一字未放宽。
+- **P0-3 W6 微改通道**：新增 `write-patch`（subject-writer）/ `review-patch`（quality-examiner）
+  两个 task_type（枚举 22→24），`references/path-ownership.md` 登记 `patches/{patch_id}.md`
+  与 `review/patch_verdict.md` 归属，`references/member-contracts.json` 增对应条件产物
+  （不动 examiner 既有 5 项平铺 `must_produce`）；`skills/task-router/SKILL.md` 写死 C-3 保守默认：
+  作者确认=红道、patch 必经 `review-patch` examiner 微审、不得直接进正文、不得跳过微审。
+  新增门禁 3.6 `scripts/check_patch.py`（P3.6-1 patch 体积上限 / P3.6-2 标签边界 /
+  P3.6-3 编号边界 / P3.6-4 术语边界 / P3.6-5 越界写入），共享谓词复用 `scripts/_gate_criteria.py`。
+  router 评测集 +3 条 W6 样本、`tests/test_router_eval.py` 影子路由同步（66/66）。
+- **P0-6 术语表 SSOT 与变更传播**：`学科标准/术语表.md` 归 `smart-textbook-team-team-lead`
+  代管（写一次后只读冻结，非主理人写入=越界）。新增 `scripts/term_table_diff.py`
+  只做「发现与建议」、**不自动改写正文**：判据 TT-1 写者归属 / TT-2 C-4 分道（改标准写法=
+  定义性红道须人工签字，只改允许别名/禁用写法=表述性黄道）/ TT-3 受影响章传播 /
+  TT-4 draft 前后 sha256 一致自证只读；复用 `check_cross_chapter.py` 的 exports/imports 依赖图。
+  `agents/smart-textbook-team-team-lead.md` 增术语表红道条款（W1–W5 未动）。
+
+### Changed
+
+- **NEW-02 节级自查口径对齐**：`skills/textbook-pipeline-workflow/SKILL.md` §3.6 执行序列 ② 改为
+  只过节内可机械判子集（数据标签行级 + 图位编号格式）；净字数交门禁 3.2 拼接后统一校验、
+  交叉引用交整章/跨章门禁，节级不机械判。`references/decision-lanes.md` §2 归绿道理由同步订正。
+- **R-11 陈旧注释订正 + 共享谓词**：闸口级 G3.1a / G3.4a–d / G3.5 执行体与共享谓词
+  `scripts/_gate_criteria.py` 早于本轮落地；本轮订正 `tests/run_all.py` 门禁 3 注释段与
+  `.github/workflows/harness-gate.yml` 两处注释段为 R-11 后口径，并订正
+  `skills/textbook-pipeline-workflow/SKILL.md` role_id 说明（只校验 kebab-case 形态，
+  不校验是否在 role-assembly 清单）。新增 `check_patch.py` 复用同一共享谓词模块。
+
+### Compatibility
+
+- 新增判据默认不改既有章的通过/失败语义（G3.1a 默认 WARN，`--strict` 才 FAIL）；
+  两个新 task_type 属枚举扩容（22→24），不影响既有路由。
+- skill 版本：citation-verify 1.9.0→1.10.0、textbook-pipeline-workflow 1.6.0→1.7.0、
+  task-router 1.4.0→1.5.0（frontmatter 与 test-prompts `skill_version` 成对升级）。
+
 ## [2.21.1] — 2026-12-04 ★CI 检出夹具丢失修复 + 宿主安装态同步
 
 > 触发：v2.21.0 推送后 GitHub Actions run `47251673951` **failure**

@@ -22,16 +22,16 @@ name: harness-gate
 #                          —— 闭环末环「评测回归」的执行体；此前只存在于文档文字、零实现
 #  （以上 9 项为门禁**族**，实际展开为 34 个 step —— 族与 step 是多对一关系）
 #      ★v2.20.9：新增「门禁1 / 门禁2 / 门禁3.3」三个双向 step（接线既有脚本 +
-#        补 3.3 执行体）。准确口径（2026-12-03 两轮实测订正，勿再写成「其余四项
-#        都有脚本」）：按 **PRODUCE 闸口语义**，闸口后真跑的机械判据只有 3.2
-#        （count_net_words.py），3.3 是**唯一零机械执行体**者。其余判据的局部实现
-#        **都不在闸口级**——3.1 的节内子集在 assemble_sections.py（行级标签完整率）；
-#        3.4 的编号连续判据在 check_manuscript.py 的 4.2a/4.2b/4.8（挂在**门禁 4**，
-#        assemble_sections 只判图位**格式**）；build_manuscript.py **不判** 3.1/3.4
-#        （只做图位↔代码块配对与 orphan 告警）；3.1（整章级）/3.4（闸口级）至今
-#        **无机械执行体**（即无整章级独立 linter；`ls scripts/check_gate_*.py` 实测仅 design /
-#        produce / retrieval 三个）；3.5 为人工判据（SKILL.md:597 未提供可判定条目
-#        则自动 N/A，不阻塞）。
+#        补 3.3 执行体）。判据执行体口径（原 2026-12-03 实测口径已被 R-11 取代，
+#        勿再写成「3.1/3.4 至今无机械执行体」「其余四项都有脚本」）：
+#        · check_gate_produce.py 是闸口级 SSOT，判 G3.1a / G3.3a–e / G3.4a–d / G3.5；
+#        · G3.1a 整章级数据标签完整率（默认 WARN，--strict 升 FAIL），谓词 SSOT 在
+#          scripts/_gate_criteria.py，与节级自查共用 find_untagged_data_lines；
+#        · G3.4a–d 图/表位题注一一对应 + 编号连续，复用 check_manuscript 4.2a/4.2b
+#          （门禁 4 行为零变化）；assemble_sections.py 只判图位**格式**；
+#        · G3.5 checklist ↔ alignment_report 条目 ID 集合勾稽（无 checklist ⇒ N/A）；
+#        · 3.2 净字数仍由 count_net_words.py 判（脚本值唯一权威）；
+#        · build_manuscript.py 仍不判 3.1/3.4（只做图位↔代码块配对与 orphan 告警）。
 #      ★2026-12-02 实测订正：原写「30 个 step」，当时实测真值为 31；v2.20.9 后为 34
 #        （32 个具名 `- name:` step + 2 个无 name 的 `uses:` step：
 #         actions/checkout@v5 与 actions/setup-python@v6）。
@@ -1469,16 +1469,16 @@ jobs:
       # 门禁 3.3 独立 step（v2.20.9 新增执行体）：判据 SSOT =
       # skills/textbook-pipeline-workflow/SKILL.md:503（draft frontmatter 含 `角色团:`，
       # 每角色带 role_id(kebab-case) + role_name + examines≥1）+ references/role-assembly.md §5/§7。
-      # 此前 3.3 是门禁 3 五项判据里**唯一零机械执行体**的一项。准确口径（2026-12-03
-      # 两轮实测订正，勿再写成「3.1/3.2/3.4/3.5 都有脚本」，也别写「3.1/3.4 在
-      # assemble_sections/build_manuscript/check_manuscript 内」）：
-      #   · 按 PRODUCE 闸口语义，闸口后真跑的机械判据只有 3.2（count_net_words.py）；
-      #   · 3.1 的节内子集在 assemble_sections.py（行级标签完整率）；
-      #   · 3.4 的编号连续判据在 check_manuscript.py 的 4.2a/4.2b/4.8（挂在**门禁 4**，
-      #     assemble_sections 只判图位**格式**）⇒ 3.4 在 PRODUCE 闸口并不跑；
-      #   · build_manuscript.py **不判** 3.1/3.4（只做图位↔代码块配对与 orphan 告警）；
-      #   · 3.1（整章级）/3.4（闸口级）至今**无机械执行体**（无整章级独立 linter）；
-      #   · 3.5 为人工判据（SKILL.md:597：未提供可判定条目则自动 N/A，不阻塞）。
+      # 3.3 在 R-11 前是门禁 3 唯一零机械执行体的判据；现已由 check_gate_produce.py
+      # 一并覆盖（R-11 后口径，勿再沿用「3.1/3.4 至今无机械执行体」等旧表述）：
+      #   · check_gate_produce.py 为闸口级 SSOT：G3.1a / G3.3a–e / G3.4a–d / G3.5；
+      #   · G3.1a 整章级数据标签完整率（默认 WARN，--strict 升 FAIL），谓词与节级
+      #     自查共用 scripts/_gate_criteria.py 的 find_untagged_data_lines；
+      #   · G3.4a–d 图/表位题注一一对应 + 编号连续，复用 check_manuscript 4.2a/4.2b
+      #     （门禁 4 行为零变化）；assemble_sections.py 只判图位**格式**；
+      #   · 3.2 净字数仍由 count_net_words.py 判（脚本值唯一权威）；
+      #   · G3.5 checklist ↔ alignment_report 条目 ID 勾稽（无 checklist ⇒ N/A）；
+      #   · build_manuscript.py 仍不判 3.1/3.4（只做图位↔代码块配对与 orphan 告警）。
       # 量化标准（双向）：正例（3 角色齐全）rc=0；负例（examines 全空 ⇒ §5 第 5 条 blocking）rc=1。
       - name: 门禁3.3 正负双向（角色团声明完整 G3.3a–G3.3e）
         run: |

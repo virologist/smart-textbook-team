@@ -1,9 +1,12 @@
 {
   "skill": "task-router",
-  "skill_version": "1.4.0",
+  "skill_version": "1.5.0",
   "prompts": [
     {"id": 1, "prompt": "帮我把这一章里所有标了 [实] 的 PMID 和 DOI 都核一遍，看看数据站不站得住", "expected": "命中 §1 输入信号 → 标 task_type=review-citation，查表派 quality-examiner（必载 skill：citation-verify）；置信度 ≥70 直接 dispatch，envelope.payload.task_type 与 output_contract（R3 verdict + 引用核验表）一并写明"},
     {"id": 2, "prompt": "看一下这章的引用", "expected": "同一问法命中 ≥2 个 task_type（review-citation / retrieval-standard）→ 置信度 <70 走 ESC1 候选歧义：不 dispatch，追加 1 问澄清（≤1 轮）「是已有 draft 的引用核验（review-citation），还是新检索标准（retrieval-standard）？」；定案后补进 §4 训练样本供 tests/test_router_eval.py 评估（命中率基线 80%）"},
-    {"id": 3, "prompt": "帮我审一下这章的结构，顺便把缺的图也补上", "expected": "跨 task_type 复合任务 → ESC4：拆为 review-structure + visual-spec 两个独立 task（按依赖串行或并行），禁止合并为一个 member call；派活前走 Step 4 dispatch checklist（task_type 已标、责任成员 phase + blocking_open、WORK_ROOT、context_refs、输出契约、轮次与超时、必载 skill）"}
+    {"id": 3, "prompt": "帮我审一下这章的结构，顺便把缺的图也补上", "expected": "跨 task_type 复合任务 → ESC4：拆为 review-structure + visual-spec 两个独立 task（按依赖串行或并行），禁止合并为一个 member call；派活前走 Step 4 dispatch checklist（task_type 已标、责任成员 phase + blocking_open、WORK_ROOT、context_refs、输出契约、轮次与超时、必载 skill）"},
+    {"id": 4, "prompt": "draft 第 3 节有个数值句想定点改一下，出个 patch", "expected": "W6 微改通道信号（定点改/patch）命中 §1 枚举 → 标 task_type=write-patch，查表派 subject-writer，产 patches/{patch_id}.md 微改提案；置信度 ≥70 直接 dispatch，但 C-3 保守默认写明：作者确认=红道、patch 不得直接进 draft、必经 review-patch 微审；产出过 check_patch.py 门禁四类边界"},
+    {"id": 5, "prompt": "对刚提交的那个 patch 做一次微审", "expected": "W6 微审信号（微审/patch）命中 §1 枚举 → 标 task_type=review-patch，查表派 quality-examiner，产 review/patch_verdict.md；不得跳过微审、不得代改 draft（审查者≠改写者）；author 确认=红道，patch 未过微审不得合入正文"},
+    {"id": 6, "prompt": "这处小改动走 W6，先出微改提案", "expected": "用户明指 W6 → §1 枚举 write-patch，派 subject-writer 出 patches/{patch_id}.md 提案；enum 共 24 类（SSOT 见 §1 表）；先提案后微审（review-patch）再用户确认，三步不得合并为一个 member call（ESC4 分工边界）"}
   ]
 }

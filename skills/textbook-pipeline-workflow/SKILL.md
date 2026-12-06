@@ -1,7 +1,7 @@
 ---
 name: textbook-pipeline-workflow
 description: "13-state textbook authoring pipeline workflow: state definitions, phase gates, error escalation (E1-E5), handoff contract, and anti-hallucination closed loop. Load when orchestrating a full chapter or when any pipeline state/gate decision is unclear. Trigger words: 编排章节 / 流程卡在哪个阶段 / 下一步该干嘛 / 13态 / 状态机 / 门禁 / 返修回哪 / handoff 字段."
-version: 1.6.0
+version: 1.7.0
 ---
 
 # textbook-pipeline-workflow — 13 态教材编写流水线
@@ -483,7 +483,7 @@ python3 scripts/contract_check.py --work-root "$WORK_ROOT" \
 
 ## 检索门禁（三重规则）
 
-- **门禁 1（SPECIFY 后）**：设计的知识域均有对应检索计划
+- **门禁 1（SPECIFY 后）**：`knowledge_scope` 非空 + 学时数 + 锚区块三项（G1.1–G1.3，详见 `check_gate_design.py`；**不判**「每个知识域都有对应检索计划」——检索计划属 writer/literature-scout 的下游产物，非本门禁判据）
 - **门禁 2（RETRIEVE 后）**：
   - 覆盖率：设计所需数据点 ≥80% 有证据（或已标待核实）
   - 冲突率：多源冲突数据 <20%，冲突项已列明
@@ -500,7 +500,7 @@ python3 scripts/contract_check.py --work-root "$WORK_ROOT" \
 |---|------|-----------|----------|
 | 3.1 | **数据标签完整率** | 正文中凡含数值触发词（发病率/病死率/死亡率/剂量/浓度/免疫程序/日龄/效价/阳性率 等）的陈述，必须带 `[实]`/`[估]`/`[引]`/`[待核实]` 之一；**无标签率 = 0** | 回 writer 补标签；**禁止**由主理人代标 |
 | 3.2 | **净字数达标** | `python3 scripts/count_net_words.py --target <目标> <draft.md>`，偏差 ≤±5%。**脚本值为唯一权威**，writer 自报值不作为判据 | 超 ±5% → 回 writer 补齐/删减；或经用户同意放宽并记录 |
-| 3.3 | **角色团声明完整** | draft frontmatter 含 `角色团:`，每角色必带 `role_id`（kebab-case）+ `role_name` + `examines`（≥1 项）；role_id 取自 `references/role-assembly.md` | 缺/空 → blocking（role-assembly §5） |
+| 3.3 | **角色团声明完整** | draft frontmatter 含 `角色团:`，每角色必带 `role_id`（kebab-case 形态）+ `role_name` + `examines`（≥1 项且元素非空）；**只校验 role_id 形态，不校验其是否出现在 `references/role-assembly.md` 清单中**（NEW-04：清单归属非门禁判据） | 缺/空/形态不合 → blocking（role-assembly §5）；执行体 `check_gate_produce.py` G3.3a–e |
 | 3.4 | **图表位与习题位编号连续** | `[图 {章}-{序}]` 无跳号；书稿层习题位用 `[习题 {章}-{序}]` 全章流水号且无跳号（legacy `[习题位 …]` 判 4.8b FAIL；设计层按节分配的节号由 writer 落位时映射） | 回 writer 对齐 |
 
 **fail 一律回 PRODUCE 返修，不得带着 fail 进 VERIFY**；同一项 fail 2 次 → 按介入协议（A/B/C/D 根因）处置。门禁 3 结论记入 `运行态/progress.md` 的 PRODUCE 行摘要
@@ -519,7 +519,10 @@ python3 scripts/contract_check.py --work-root "$WORK_ROOT" \
 
 ```
 ① 节级撰写    subject-writer 逐节写 → 章节/{ch##}/sections/{节号}.md
-② 节级自查    逐节过门禁 3.1/3.2/3.4 的**节内子集**（标签/字数/编号/交叉引用；
+② 节级自查    逐节只过**节内可机械判的格式子集**：数据标签完整率（行级，
+              触发词陈述须带 [实]/[估]/[引]/[待核实]）+ 图位编号格式合法。
+              **不机械判**：净字数由门禁 3.2 在拼接后统一校验（节级只做相对量级自查）、
+              交叉引用由整章/跨章门禁判（节级不判）。
               工具化：python3 scripts/assemble_sections.py 内置自检，不过 exit 1 拒拼，E4）
 ③ 文件级拼接  按 chapter_design §C 的节序拼接 → 章节/{ch##}/draft.md
               （拼接必须记录来源节号 → assemble_sections.py 产 拼接清单.json，E4）
@@ -692,4 +695,5 @@ E3 换成员）的返修指令必须显式携带五要素，缺一即视为无�
 
 ## 变更记录
 
+- v1.7.0 [2026-12-06] NEW-02：§3.6 节级自查口径改为只过节内可机械判子集（数据标签行级 + 图位编号格式）；净字数交门禁 3.2 拼接后统一校验、交叉引用交整章/跨章门禁，节级不机械判。R-11：:503 role_id 口径订正为只校验 kebab-case 形态
 - v1.6.0 [2026-11-10] 补「变更记录」小节（此前 10 个 skill 中缺失项之一）；登记本次 v2.12.0 批次的存量补齐

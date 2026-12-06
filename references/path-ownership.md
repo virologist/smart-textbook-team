@@ -31,10 +31,13 @@ version: 1.7.0
 | `知识库/retrieval/{ch##}_{slug}.md` | literature-scout | 写/改 | 只读 |
 | `知识库/retrieval/RETRIEVED.md` | literature-scout | **append**（禁覆盖/删） | 只读 |
 | `章节/{ch##}/sections/{节号}.md` | subject-writer | 写/改（节级正文，批次 C4 新增） | 只读 |
+| `章节/{ch##}/patches/{patch_id}.md` | subject-writer（P0-3 W6 微改通道；task_type=write-patch 条件产物） | 写/改（微改提案，**不得直接进 draft**——须经 review-patch 微审；作者确认=红道） | 只读 |
+| `章节/{ch##}/review/patch_verdict.md` | quality-examiner（P0-3 W6 微审裁决；task_type=review-patch 条件产物） | 写/改（patch 微审 verdict；禁改 patch 本体与 draft） | 只读 |
 | `章节/{ch##}/拼接清单.json` | smart-textbook-team-team-lead（由 `assemble_sections.py` 生成，E4 登记） | 写 | 只读 |
 | `章节/{ch##}/合并检查清单.json` | smart-textbook-team-team-lead（由 `merge_sections.py` 生成，2026-11-04 P1 登记；记录 C1-C6 合并后必检结论 + 下游相位 `downstream_phase`） | 写 | 只读 |
 | `章节/{ch##}/gaps.md` | didactic-architect | 写/改（缺口清单，批次 C9 新增） | 只读 |
 | `章节/{ch##}/chapter_design_v1.md` | **smart-textbook-team-team-lead**（B3：门禁 1 后 `cp` 一次） | 写一次后**只读冻结**（共享锚基准） | **禁写**（含 architect；改它 = 篡改基线） |
+| `学科标准/术语表.md` | **smart-textbook-team-team-lead**（P0-6 C-1：术语表唯一归属，代管权威源） | 写一次后**只读冻结**；变更须主理人裁决 + 人工签字（标准写法变更=定义性红道，只改别名/禁用=表述性黄道，见 C-4） | **禁写**（非主理人写入 = 越界，脚本可检出；`scripts/term_table_diff.py` 只发现与建议、不改正文） |
 | `章节/{ch##}/draft_r1_frozen.md` | **smart-textbook-team-team-lead**（B3：VERIFY-R1 pass 后 `cp` 一次） | 写一次后**只读冻结**（结构冻结点❄ 基准） | **禁写**（含 writer；改它 = 篡改基线） |
 | `运行态/knowledge_anchor_{ch##}.json` | smart-textbook-team-team-lead（由 `parallel_gate.py anchor` 生成，B3） | 写（含 `baseline_ids`，门禁 2 读它） | 只读 |
 | `运行态/visual_drift_{ch##}.json` | smart-textbook-team-team-lead（由 `parallel_gate.py visual-drift` 生成，B3） | 写（含变更率决策与 `learn_signal`） | 只读 |

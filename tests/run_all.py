@@ -118,16 +118,17 @@ STEPS = [
     # 门禁 1 / 2 / 3.3（v2.20.9 接入）：
     #   · 门禁 1 / 2 的脚本早已存在，但此前只被 pytest 间接覆盖——本入口与 CI
     #     都没有独立 step ⇒ 脚本坏了要等有人跑 pytest 才知道；
-    #   · 门禁 3.3 此前**没有执行体**（本次新增 check_gate_produce.py）。
-    # 3.3 是门禁 3 五项判据里唯一零机械执行体的一项。准确口径（2026-12-03 两轮实测
-    # 订正，勿写成「其余四项都有脚本」，也别写成「3.1/3.4 在 assemble_sections /
-    # build_manuscript / check_manuscript 内」）：按 PRODUCE 闸口语义，闸口后真跑的
-    # 机械判据只有 3.2（count_net_words.py）；3.1 的节内子集在 assemble_sections.py
-    # （行级标签完整率）；3.4 的编号连续判据在 check_manuscript.py 的 4.2a/4.2b/4.8
-    # （挂在**门禁 4**，assemble_sections 只判图位格式）⇒ 3.4 在闸口不跑；
-    # build_manuscript.py 不判 3.1/3.4（只做图位↔代码块配对与 orphan 告警）；
-    # 3.1（整章级）/3.4（闸口级）至今无机械执行体（无整章级独立 linter）；
-    # 3.5 为人工判据（未提供可判定条目则自动 N/A，不阻塞）。
+    #   · 门禁 3.3 在 R-11 前**没有执行体**（check_gate_produce.py 为本次补齐）。
+    # 门禁 3 判据执行体口径（原 2026-12-03 两轮实测口径已被 R-11 取代，勿再沿用
+    # 「3.1/3.4 至今无机械执行体」「其余四项都有脚本」等旧表述）：
+    #   · check_gate_produce.py 是闸口级 SSOT，判 G3.1a / G3.3a–e / G3.4a–d / G3.5；
+    #   · G3.1a 整章级数据标签完整率（默认 WARN，--strict 升 FAIL），与节级自查
+    #     共用 scripts/_gate_criteria.py 的 find_untagged_data_lines 谓词；
+    #   · G3.4a–d 图/表位题注一一对应 + 编号连续，复用 check_manuscript 4.2a/4.2b
+    #     （门禁 4 行为零变化）；assemble_sections.py 只判图位**格式**；
+    #   · G3.5 checklist ↔ alignment_report 条目 ID 集合勾稽（无 checklist ⇒ N/A）；
+    #   · 3.2 净字数仍由 count_net_words.py 判（脚本值唯一权威，writer 自报不作判据）；
+    #   · build_manuscript.py 仍不判 3.1/3.4（只做图位↔代码块配对与 orphan 告警）。
     # 夹具来自 _build_gate_fixtures()（tempfile，运行期生成；不入库样例）。
     ("门禁1", [sys.executable, "scripts/check_gate_design.py",
                "--design", _GATE_FIX["design"]]),

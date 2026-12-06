@@ -77,6 +77,10 @@ KNOWN_SAMPLES = {
     '这批 1+X 对接题的考点等级对不对': 'assessment-review',
     '题库里那道题答案错了': 'assessment-review',
     '这批自测题有个考点有误': 'assessment-review',
+    # ── P0-3 W6 微改通道（skill §4 补 3 条实测样本同步）──
+    'draft 第 3 节有个数值句想定点改一下，出个 patch': 'write-patch',
+    '对刚提交的那个 patch 做一次微审': 'review-patch',
+    '这处小改动走 W6，先出微改提案': 'write-patch',
 }
 
 
@@ -95,6 +99,14 @@ def route(query: str) -> tuple[str | None, float, list[str]]:
         if boundary_clear:
             c += 10
         return round(min(c, 100), 0)
+
+    # ── P0-3 W6 微改通道（必须早于通用「写/审/节」分支：
+    #    「draft 第 3 节有个数值句想定点改一下，出个 patch」含「节/改/数值」，
+    #    若落到 review-section 或 write-revise 即误路由——shadow 与 skill §4 优先级约束同源）──
+    if any(kw in q for kw in ('微改', 'patch', '微审', '定点改', '出个 patch', 'W6')):
+        signals.append('w6-patch')
+        target = 'review-patch' if any(kw in q for kw in ('微审', '审 patch', 'patch verdict')) else 'write-patch'
+        return target, conf(KNOWN_SAMPLES.get(q.strip()) == target), signals
 
     # ── 审查-引用(核验意图优先于检索意图, FIX-1) ──
     if any(kw in q for kw in ('核验', '查无此文', '引用是不是真实', '引用真实', '逐条核验')) or \
@@ -302,6 +314,11 @@ EVAL_CASES = [
     ('这批 1+X 对接题的考点等级对不对', 'assessment-review', 70),
     ('题库里那道题答案错了', 'assessment-review', 70),            # v2.18.2 fuzz 补：防误路由 generate 增题
     ('这批自测题有个考点有误', 'assessment-review', 70),
+
+    # ── P0-3 W6 微改通道 V-1: 3 例命中（与 skill §4 实测样本表同源）──
+    ('draft 第 3 节有个数值句想定点改一下，出个 patch', 'write-patch', 80),
+    ('对刚提交的那个 patch 做一次微审', 'review-patch', 80),
+    ('这处小改动走 W6，先出微改提案', 'write-patch', 70),
 
     # 边界用例: 模糊问法, 应触发升级
     ("帮我搞一下这章", None, 0),

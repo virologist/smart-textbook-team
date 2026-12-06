@@ -1,7 +1,7 @@
 ---
 name: citation-verify
 description: "Zero-tolerance citation verification for textbook writing: verify every PMID/DOI in draft text against PubMed/CrossRef with the three-element check (identifier exists + topic match + data locatable), verify [引] quotation tags at conclusion level via method 4c (source retrievable + conclusion locatable + assertion strength not inflated), verify Chinese regulatory/standard sources (兽药典/动物防疫法/农业农村部公告/GB 标准), plus law-domain precedents/judicial interpretations and CS-domain RFCs/dblp entries against authority portals, delete nonexistent or mismatched references, and mark unverifiable claims. Trigger words: 核验引用 / 查这条文献 / PMID 真假 / DOI 核验 / 引标签核验 / 结论有没有被原文支持 / 法规现行有效 / 判例核验 / 裁判文书 / RFC 现行状态 / 兽药典原文 / 国标现行版次 / citation verify. Load when reviewing drafts (VERIFY R3), when reusing cached entries from the retrieval store, or whenever a citation's authenticity is in doubt."
-version: 1.9.0
+version: 1.10.0
 ---
 
 # citation-verify — 引用核验（零容忍防幻觉）
@@ -31,6 +31,32 @@ version: 1.9.0
 3. DOI 在 CrossRef 查无 → **立即删除该引用**
 4. PMID/DOI 存在但作者/年份/结论不符 → 标注 `[待核实·reason=内容不符]` 并列差异
 5. PMID/DOI 存在且作者年份相符，但**研究主题与本章知识域无关** → 判 `主题错配`，删除引用
+
+## 访问状态分级（P0-2，2026-12-05）
+
+> **SSOT**：`references/access-status.md`（A1–A5 五级、受限原因表、C-2「全部受限」默认、
+> 书末「受限文献清单」强制登记）。本节只接入该 SSOT，不复述分级正文、不另设第二套口径。
+
+在 `[实]`/`[引]`/`[待核实]` 数据标签之外**正交**附加访问状态维度：
+A1 全文级 / A2 摘要级 / A3 题录级 / A4 合法受限未获取 / A5 不可获取。
+标注写法、`A4≠A5` 机械分界、受限原因枚举与清单字段要求一律以 SSOT 为准。
+
+- **不放宽任何既有零容忍判据**：三要素（标识符存在 + 主题匹配 + 数据点可定位）、
+  「真实但无关＝死刑」错配条款、方法 4c `[引]` 结论级核验、门禁 4.12c/4.12d
+  ——A 级只是正交附加维度，上述判据一字不改。
+- **A4 只解除「引用获取失败」这一点的阻塞**：A4 承载的数值**永远**不判为已核验，
+  必须标 `[待核实·数值未核]` 或改引同源可得证据；A4 必须附受限原因 + 人工签字 +
+  书末清单登记（C-2 默认全部受限，白名单初始为空、只增不减）。
+- **A5 一律阻塞**：工具未配置 / 源不可达 / 检索失败 ⇒ A5，停在 VERIFY R3，
+  **不得**以 A4 兜底绕过阻塞（「以受限为名掩盖工具缺失」是红线）。
+- **机械门禁**：`scripts/check_access_status.py --draft <draft.md>`（只读 draft 的 A 级标注
+  + 溯源表，判 A 级是否登记进受限文献清单），判据 AS-0~AS-4、退出码 0/1/2；
+  机器只核结构一致性，语义真实性仍走本节三要素 + 人工裁决。
+- **消费者**：quality-examiner（R3 报告）、主理人（交付质量报告）；本 skill 仍只核验不改稿。
+
+回归口径：`tests/test_access_status.py` 覆盖 V-6（A4→A1 立红）/ V-7（A4 未登记 FAIL）/
+V-8（工具不可用⇒A5 阻塞、付费墙⇒A4 不阻塞）/ V-9（A4 承载数值 FAIL、背景引用 PASS）。
+A 级维度为**正交扩展**，既有 citation-verify 与 4.12c/4.12d 用例保持全绿。
 
 ## 执行方法（按优先级降级）
 
@@ -256,4 +282,5 @@ Obsidian/ima 不误杀（跳过参考文献匹配，按各自可检索性核验�
 - 消费者：quality-examiner（R3 报告）、主理人（交付质量报告）
 
 ## 变更记录
+- v1.10.0 [2026-12-06] P0-2 新增「访问状态分级」小节，指向 `references/access-status.md` 的 A1–A5 五级定义；三要素零容忍判据与门禁 4.12c/4.12d 一字不放宽；配套 `scripts/check_access_status.py` 独立门禁
 - v1.9.0 [2026-11-10] 补「变更记录」小节（此前 10 个 skill 中与 book-orchestration 并列缺失）；§方法5 补「全部失败时是否阻断交付」的明确口径

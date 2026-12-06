@@ -3,6 +3,29 @@
 > 跟踪每个 skill 的版本演进、变更条目、兼容性说明、触发词增删。
 > 起始版本：evo-11（团队 v2.0.0）；维护人：team-lead（糜编澜）
 
+## 团队级 v2.22.0（2026-12-06）
+
+**Skill 正文**：本轮红道惯例链闭环，三个 skill 升版（frontmatter `version` 与用例集
+`skill_version` 成对同步，满足 T6b）：
+
+- **citation-verify v1.9.0 → v1.10.0**：新增「访问状态分级」小节，指向
+  `references/access-status.md` 的 A1–A5 五级定义（P0-2）；三要素零容忍判据与门禁
+  4.12c/4.12d 一字不放宽；配套独立门禁 `scripts/check_access_status.py`
+  （AS-0~AS-4，退出码 0/1/2）。
+- **textbook-pipeline-workflow v1.6.0 → v1.7.0**：NEW-02 把 §3.6 节级自查口径改为只过
+  节内可机械判子集（数据标签行级 + 图位编号格式），净字数交门禁 3.2 拼接后统一校验、
+  交叉引用交整章/跨章门禁；R-11 订正 role_id 说明为只校验 kebab-case 形态。
+- **task-router v1.4.0 → v1.5.0**：P0-3 W6 微改通道，`write-patch` / `review-patch`
+  两个 task_type（枚举 22→24）路由 + C-3 保守默认入协议正文（作者确认=红道、patch 必经
+  examiner 微审）；评测集 +3 条 W6 样本。
+
+**关联执行体（不写 SKILL 正文）**：新增 `scripts/_gate_criteria.py`（R-11 节级/整章共享谓词）、
+`scripts/check_patch.py`（门禁 3.6 W6 边界 P3.6-1~5）、`scripts/term_table_diff.py`
+（P0-6 术语表变更影响面，只发现与建议、不自动改正文）。
+
+**兼容性**：新增判据默认不改既有章通过/失败语义（G3.1a 默认 WARN、`--strict` 才 FAIL）；
+两个新 task_type 属枚举扩容；术语表归 team-lead 代管 SSOT，C-4 分道区分定义性红道与表述性黄道。
+
 ## 团队级 v2.21.1（2026-12-04）
 
 **Skill 正文**：本轮无 `skills/*/SKILL.md` 改动——修复落在测试夹具与发布链，

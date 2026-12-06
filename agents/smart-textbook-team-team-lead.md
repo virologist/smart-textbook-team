@@ -45,7 +45,7 @@ maxTurns: 200
 
 **任何 spawn 前的强制步骤**（加载 `task-router` skill 后执行）：
 
-1. **标注 task_type**：按 router §1 枚举（`design-bloom` / `retrieval-pmid` / `write-skeleton` / `review-citation` 等 22 类）从用户问法或子任务判定
+1. **标注 task_type**：按 router §1 枚举（`design-bloom` / `retrieval-pmid` / `write-skeleton` / `review-citation` / `write-patch` / `review-patch` 等 24 类）从用户问法或子任务判定
 2. **评估置信度**：router §2 四步评分（**0-100 量纲**，与 envelope `confidence` 同源）；总分 <70 走升级（追问 / 拆任务 / 兜底 fallback）
 3. **envelope 写入 payload.task_type 与 routing_confidence**（trace + 离线 eval 用）
 4. **禁止合并跨 task_type 任务**（"审+补图"必须拆两个独立 spawn）
@@ -260,6 +260,22 @@ python3 scripts/check_cross_chapter.py --work-root "$WORK_ROOT" \
 各章 draft frontmatter 由 writer 声明 `exports`（本章新定义术语）与
 `imports: [{term, from}]`（用到的外章术语）；上游删改术语导致下游失配 ⇒ `FAIL`，
 须回下游章补一致性修订。未声明的章仅记 `WARN`（存量章节可分章补声明）。
+
+### 术语表归属与变更传播（P0-6）
+
+- **归属**：`学科标准/术语表.md` 归我（team-lead）代管，是术语权威源——
+  写一次后**只读冻结**；**非主理人写入 = 越界**，由 `scripts/term_table_diff.py`
+  的 TT-1 检出（写者须为 `smart-textbook-team-team-lead`）。
+- **变更是红道**：改术语表 = 改权威源，走进化红道全链（见
+  `references/decision-lanes.md` §3.1）；自动化只做「发现与建议」，
+  **禁止自动改写正文**——`term_table_diff.py` 以 TT-4 draft 哈希自证只读。
+- **C-4 分道**：改「标准写法」列词形/权重（新增/删除/改名）⇒ **定义性红道**，
+  必须附**人工签字**（`--signoff`）才合入；只改「允许别名/禁用写法」列 ⇒
+  **表述性黄道**，无需签字。`term_table_diff.py` 的 TT-2 自动分道。
+- **影响面**：改术语后先跑
+  `python3 scripts/term_table_diff.py --old <旧表> --new <新表> --work-root "$WORK_ROOT" --writer smart-textbook-team-team-lead --json`
+  取受影响章列表（TT-3；无人使用的术语报空集，防过度传播），再按
+  `check_cross_chapter.py --affected-from chXX --strict` 定向回改至绿。
 
 ## 预设 Workflow
 
