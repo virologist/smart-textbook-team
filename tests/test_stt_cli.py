@@ -35,6 +35,8 @@ def test_stt_env():
     r = subprocess.run([sys.executable, str(STT), "env"], capture_output=True, text=True)
     assert r.returncode == 0
     assert "EXPERT_DIR" in r.stdout
+    # env 的脚本存在性诊断必须被断言覆盖，否则删掉 stt.py:121 该用例照样绿（假覆盖）
+    assert "check_gate_produce   : 存在" in r.stdout, r.stdout
 
 
 def test_stt_verify_on_package():

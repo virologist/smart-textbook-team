@@ -416,5 +416,41 @@ class TestRender:
         assert '1/1 = 1.000' in r.stdout, 'SUCCESS 写法必须算作命中'
 
 
+# ══════════════════════════════════════════════════════════════════════
+# 6. 坏字节信任边界（R-03/R-04：坏 UTF-8 不得裸栈 / 不得打断写入）
+# ══════════════════════════════════════════════════════════════════════
+
+def test_record_trace_bad_byte_envelope_fails_closed(work_root):
+    """ACP 信任边界：坏字节信封必须 rc=2 + 中文诊断，不能变成裸栈或 rc=1。"""
+    bad = work_root / 'bad_envelope.json'
+    bad.write_bytes(b'\xff\xfe{not-utf8')
+    r = _run_trace_cli(work_root, '--task-id', 't1', '--from', 'a', '--to', 'b',
+                       '--type', 'RESULT', '--from-envelope', str(bad))
+    out = r.stdout + r.stderr
+    assert r.returncode == 2, out
+    # 诊断串是「判据真因」的证据：只有 rc=2 可能是 argparse 用法错误凑出来的
+    assert '信封不是合法 JSON' in r.stderr, out
+    assert 'unrecognized arguments' not in out, out
+    assert 'Traceback' not in out, out
+    assert _read_trace(work_root) == [], '坏字节信封不可信，不得写入任何 trace'
+
+
+def test_record_trace_bad_byte_reject_counts_warns_and_resets(work_root):
+    """坏字节 reject-counts.json 必须 WARN + 重新起计，且写入主流程不崩。"""
+    trace_dir = work_root / '运行态'
+    trace_dir.mkdir(parents=True, exist_ok=True)
+    (trace_dir / 'reject-counts.json').write_bytes(b'\xff\xfe{"ch01|old":1}')
+    r = _run_trace_cli(work_root, '--task-id', 't1', '--from', 'a', '--to', 'b',
+                       '--type', 'RESULT', '--reject-key', 'ch01|fingerprint')
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert 'reject-counts.json 损坏' in r.stderr, out
+    assert 'Traceback' not in out, out
+    assert 'REJECT_COUNT=1' in r.stdout, out
+    counts = json.loads((trace_dir / 'reject-counts.json').read_text(encoding='utf-8'))
+    assert counts.get('ch01|fingerprint') == 1, counts
+    assert 'ch01|old' not in counts, '损坏计数必须重新起计，不能继承旧值'
+
+
 if __name__ == '__main__':
     sys.exit(pytest.main([__file__, '-v']))

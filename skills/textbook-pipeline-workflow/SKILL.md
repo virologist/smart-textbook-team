@@ -498,7 +498,7 @@ python3 scripts/contract_check.py --work-root "$WORK_ROOT" \
 
 | # | 判据 | 可计算口径 | fail 处置 |
 |---|------|-----------|----------|
-| 3.1 | **数据标签完整率** | 正文中凡含数值触发词（发病率/病死率/死亡率/剂量/浓度/免疫程序/日龄/效价/阳性率 等）的陈述，必须带 `[实]`/`[估]`/`[引]`/`[待核实]` 之一；**无标签率 = 0** | 回 writer 补标签；**禁止**由主理人代标 |
+| 3.1 | **数据标签完整率** | 正文中凡含数值触发词（发病率/病死率/死亡率/剂量/浓度/免疫程序/日龄/效价/阳性率 等）的陈述，必须带 `[实]`/`[估]`/`[引]`/`[待核实]` 之一；**无标签率 = 0** | 回 writer 补标签；**禁止**由主理人代标；执行体 `check_gate_produce.py` G3.1a（默认 WARN，`--strict` 转 FAIL） |
 | 3.2 | **净字数达标** | `python3 scripts/count_net_words.py --target <目标> <draft.md>`，偏差 ≤±5%。**脚本值为唯一权威**，writer 自报值不作为判据 | 超 ±5% → 回 writer 补齐/删减；或经用户同意放宽并记录 |
 | 3.3 | **角色团声明完整** | draft frontmatter 含 `角色团:`，每角色必带 `role_id`（kebab-case 形态）+ `role_name` + `examines`（≥1 项且元素非空）；**只校验 role_id 形态，不校验其是否出现在 `references/role-assembly.md` 清单中**（NEW-04：清单归属非门禁判据） | 缺/空/形态不合 → blocking（role-assembly §5）；执行体 `check_gate_produce.py` G3.3a–e |
 | 3.4 | **图表位与习题位编号连续** | `[图 {章}-{序}]` 无跳号；书稿层习题位用 `[习题 {章}-{序}]` 全章流水号且无跳号（legacy `[习题位 …]` 判 4.8b FAIL；设计层按节分配的节号由 writer 落位时映射） | 回 writer 对齐 |

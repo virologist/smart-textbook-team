@@ -209,7 +209,7 @@ def main() -> int:
             return 2
         try:
             env = json.loads(env_path.read_text(encoding='utf-8'))
-        except json.JSONDecodeError as e:
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
             print(f"[ERROR] 信封不是合法 JSON: {e}", file=sys.stderr)
             return 2
         missing = [k for k in ('from', 'to') if not env.get(k)]
@@ -396,7 +396,7 @@ def main() -> int:
         if counts_file.is_file():
             try:
                 counts = json.loads(counts_file.read_text(encoding='utf-8'))
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, UnicodeDecodeError):
                 print(f"[WARN] reject-counts.json 损坏,重新起计: {counts_file}",
                       file=sys.stderr)
                 counts = {}
