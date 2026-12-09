@@ -54,7 +54,14 @@ harness §4 定义熔断 Circuit Breaker：
   exit 0  CLOSED      正常调度
   exit 1  OPEN        触发熔断 → 停止一切成员调度，保存现场，通知用户
   exit 2  HALF_OPEN   半开 → 只放 1 个探测任务
-  exit 3  参数/环境错误
+  exit 3  参数/环境错误（含**状态文件损坏 ⇒ 判据未执行**，R-01 2026-12-09）
+
+  ★exit 3 的两类含义必须可区分（靠 stderr 诊断串）：
+    · 参数错（--correlation-id 缺失等）——调用方问题，重试无意义
+    · 状态文件损坏（e3-window.json / e3-state.json 非法 JSON 或读不出）
+      ——环境故障，**熔断计数不可信**；此时既不能判 CLOSED（放行调度，
+      等于绕过安全闸），也不能判 OPEN（那是「熔断生效」的语义，会让
+      编排者误以为要找人处置）。故统一走 exit 3 + 显式诊断。
 """
 from __future__ import annotations
 
@@ -69,6 +76,7 @@ _SCRIPTS = Path(__file__).resolve().parent
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 from progress import _file_lock, _atomic_write  # noqa: E402
+from _common import ReadError, read_json  # noqa: E402  R-01：读端三态 SSOT
 
 # harness §4：滑动窗口 = 最近 3 次成员任务
 WINDOW_SIZE = 3
@@ -83,13 +91,52 @@ def _path(work_root: Path) -> Path:
 
 
 def _load(work_root: Path) -> dict:
+    """读滑动窗口文件。R-01（2026-12-09）：读端改走 `_common.read_json()` 三态契约。
+
+    ★为什么必须 fail-closed：熔断器是 harness §4 的**最后一道安全闸**。
+      旧实现把「JSON 损坏」与「OSError」一起压成 `return {}`，等于
+      「状态文件坏了 ⇒ 计数归零 ⇒ 熔断永远不触发」——
+      安全闸在最需要它的场景（状态异常）静默失效，且**零留痕**。
+      现在：文件不存在 ⇒ {}（合法缺席）；文件存在但读不出/不是合法 JSON/
+      顶层不是对象/窗口条目形状不对 ⇒ 抛 ReadError，由调用点升级为
+      「判据未执行」= exit 3。
+
+    ★为什么连「顶层不是对象」「条目形状不对」也要拒：下游一律按 dict 取键
+      （`.get(...)`）。顶层若是 list、或某条窗口记录不是 dict，都会抛
+      AttributeError ⇒ 裸栈 + rc=1，而 rc=1 在本脚本的语义是
+      「OPEN（熔断生效）」⇒ 「文件形状坏了」被误读成「熔断了」⇒
+      编排者去找用户处置熔断，而真正要修的是文件。
+    """
     p = _path(work_root)
-    if not p.is_file():
+    data = read_json(p)          # None=不存在（合法缺席）/ 抛 ReadError
+    if data is None:
         return {}
-    try:
-        return json.loads(p.read_text(encoding='utf-8'))
-    except (json.JSONDecodeError, OSError):
-        return {}
+    _check_window_shape(p, data)
+    return data
+
+
+def _check_window_shape(p: Path, data: dict) -> None:
+    """校验窗口文件内部形状；形状不对 ⇒ 抛 ReadError（判据未执行）。
+
+    契约：每个 correlation_id 的值必须是 list，且每个元素必须是 dict
+    （窗口记录形如 {'outcome': ..., 'e3': bool, 'probe': bool}）。
+    下游 `w.get('e3')` 对非 dict 元素会抛 AttributeError ⇒ 裸栈 + rc=1，
+    而 rc=1 = OPEN（熔断生效）⇒ 「文件形状坏了」与「熔断了」撞车。
+
+    `_` 前缀键是元数据（`_probes`），结构语义不同，不按窗口校验。
+    """
+    for corr, win in data.items():
+        if corr.startswith('_'):
+            continue
+        if not isinstance(win, list):
+            raise ReadError(
+                f"{p}：窗口条目 {corr!r} 形状不对：期望 list，实得 "
+                f"{type(win).__name__}")
+        for i, item in enumerate(win):
+            if not isinstance(item, dict):
+                raise ReadError(
+                    f"{p}：窗口记录 {corr}[{i}] 形状不对：期望 dict，实得 "
+                    f"{type(item).__name__}")
 
 
 def _save(work_root: Path, data: dict) -> None:
@@ -256,13 +303,26 @@ def _save_state(work_root: Path, data: dict, corr: str, state: str,
 
 
 def _load_state(work_root: Path) -> dict:
+    """读熔断状态文件。R-01（2026-12-09）：与 `_load` 同款 fail-closed 语义。
+
+    状态文件损坏 ⇒ 抛 ReadError（不降级 {}）：否则「状态读不出」会被
+    误判成「无状态 ⇒ 按 e3_count 重算」，掩盖真实熔断态。
+
+    形状校验：每个 correlation_id 的值必须是 dict（形如
+    {'state': 'CLOSED', 'e3_count': int, 'window': list}）。下游
+    `st.get('state')` 对非 dict 会抛 AttributeError ⇒ 裸栈 + rc=1，
+    与「OPEN」撞车（理由同 `_check_window_shape`）。
+    """
     p = _state_path(work_root)
-    if not p.is_file():
+    data = read_json(p)          # None=不存在（合法缺席）/ 抛 ReadError
+    if data is None:
         return {}
-    try:
-        return json.loads(p.read_text(encoding='utf-8'))
-    except (json.JSONDecodeError, OSError):
-        return {}
+    for corr, st in data.items():
+        if not isinstance(st, dict):
+            raise ReadError(
+                f"{p}：状态条目 {corr!r} 形状不对：期望 dict，实得 "
+                f"{type(st).__name__}")
+    return data
 
 
 def status(work_root: Path, correlation_id: str) -> int:
@@ -285,11 +345,15 @@ def status(work_root: Path, correlation_id: str) -> int:
 
 
 def list_all(work_root: Path) -> int:
-    data = _load(work_root)
+    # ★读端顺序（R-01）：两个运行态真相都必须在 `if not data` 早退**之前**读完。
+    #   否则「窗口文件合法缺席 + 状态文件损坏」会打出 NO_WINDOWS + exit 0 ——
+    #   损坏被伪装成「没有窗口」，而真相是「判据没跑」。
+    #   读序仍按窗口→状态（窗口是 --list 的主对象），但状态不得被早退跳过。
+    data = _load(work_root)          # 窗口（坏字节在此立红）
+    states = _load_state(work_root)   # 状态（**在早退之前**）
     if not data:
         print('NO_WINDOWS')
         return 0
-    states = _load_state(work_root)
     for corr in sorted(data):
         if corr.startswith('_'):
             continue
@@ -319,16 +383,28 @@ def main() -> int:
         print(f'WORK_ROOT 不存在: {work_root}', file=sys.stderr)
         return 3
 
-    if args.list:
-        return list_all(work_root)
-    if not args.correlation_id:
-        print('必须给 --correlation-id（或用 --list）', file=sys.stderr)
+    # R-01（2026-12-09）：状态文件读不出 ⇒ 显式「判据未执行」= exit 3。
+    # ★为什么不能沿用 exit 1：exit 1 在本脚本的语义是 **OPEN（熔断生效）**，
+    #   编排者据此「停止一切调度」。若文件损坏也返回 1，编排者会误以为
+    #   「熔断了」而去找用户处置，实际是「熔断器自己坏了」——两者必须可区分。
+    # ★为什么不能静默降级：静默 ⇒ 计数归零 ⇒ 安全闸在最需要的场景静默失效。
+    try:
+        if args.list:
+            return list_all(work_root)
+        if not args.correlation_id:
+            print('必须给 --correlation-id（或用 --list）', file=sys.stderr)
+            return 3
+        if args.probe:
+            return probe(work_root, args.correlation_id)
+        if args.record:
+            return record(work_root, args.correlation_id, args.outcome)
+        return status(work_root, args.correlation_id)
+    except ReadError as e:
+        print(f'[ERROR] 熔断状态文件损坏，判据未执行: {e}——'
+              f'状态不可信，已拒绝按「无记录」继续；'
+              f'请检查该文件（可删除后重新计数）或改用 --probe 显式处置',
+              file=sys.stderr)
         return 3
-    if args.probe:
-        return probe(work_root, args.correlation_id)
-    if args.record:
-        return record(work_root, args.correlation_id, args.outcome)
-    return status(work_root, args.correlation_id)
 
 
 if __name__ == '__main__':

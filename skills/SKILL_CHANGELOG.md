@@ -3,6 +3,38 @@
 > 跟踪每个 skill 的版本演进、变更条目、兼容性说明、触发词增删。
 > 起始版本：evo-11（团队 v2.0.0）；维护人：team-lead（糜编澜）
 
+## 团队级 v2.22.2（2026-12-09）
+
+**Skill 正文**：**本轮无 skill 升版**。R-01/R-02 批次未改动任何 `skills/*/SKILL.md` 正文
+⇒ 三个 skill 的 frontmatter `version` 与用例集 `skill_version` 全部保持不动
+⇒ 不触发 T6b 版本漂移对。
+
+- citation-verify v1.10.0（不变）
+- textbook-pipeline-workflow v1.7.0（不变）
+- task-router v1.5.0（不变）
+
+**关联执行体（不写 SKILL 正文）**：本轮修的是两个**运行态执行体**的读端口径，
+与 skill 无关，但影响 skill 被调用时的运行期行为：
+
+- **`scripts/e3_window.py`（R-01）**：`运行态/e3-window.json` / `运行态/e3-state.json`
+  坏字节时，原先静默 `return {}`（熔断计数归零 ⇒ 安全闸静默失效）或抛裸栈 + rc=1
+  （与 `OPEN（熔断生效）` 撞车）。现统一为 **exit 3 + 中文诊断**。
+- **`scripts/watchdog.py`（R-02）**：`运行态/task-handles.json` 坏字节时，原先走
+  `NO_PID` 分支（「文件坏了」伪装成「未登记 pid」⇒ 僵死进程漏杀）。现统一为
+  **exit 3 + 中文诊断**。
+
+**读端 SSOT 扩展**：`scripts/_common.py` 新增 `read_json()`——把「读不出」
+「JSON 非法」「顶层类型不符」三类失败统一升级为 `ReadError`，绝不降级成空对象；
+与既有 `read_text()` 同款三态契约。既有 API 未改动，纯加法。
+
+**静态守护扩容**：`tests/test_read_endpoints.py` 的 `READ_ENDPOINT_SCOPE`
+纳入 `e3_window.py` / `watchdog.py` ⇒ 静态判据禁止这两个脚本回退到手抄读端，
+防止本轮修复被将来改动悄悄撤销。
+
+**口径要点**：两个脚本的 exit 3 都不再是「笼统的参数错」，而是明确区分
+「参数错（调用方问题）」与「状态文件损坏（环境故障，判据未执行）」——
+靠 stderr 诊断串区分，调用方按诊断处置。
+
 ## 团队级 v2.22.1（2026-12-08）
 
 **Skill 正文**：**本轮无 skill 升版**。C-03 批次未改动任何 `skills/*/SKILL.md` 正文

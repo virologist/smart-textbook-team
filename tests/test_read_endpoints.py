@@ -76,9 +76,20 @@ CLOSED_SCRIPTS = (
 
 # 读端三态契约适用范围：本轮 P0-4 已收口 + 新增收口的脚本。
 # 静态判据②只扫这些文件；其余脚本的裸读计入分期债务（见下方 CEILING）。
+#
+# R-01/R-02（2026-12-09）：e3_window.py / watchdog.py 纳入 scope。
+#   这两个脚本此前**不在** scope 内（属分期债务），但它们的读端手抄旧式
+#   `except (json.JSONDecodeError, OSError): return {}` —— 漏 UnicodeDecodeError
+#   ⇒ 裸栈 + rc=1；而 rc=1 在 e3_window 的语义是「OPEN（熔断生效）」，
+#   在 watchdog 的语义是「DEAD」⇒ **故障与判定结果撞车**。且「降级 {}」
+#   在熔断器上 = 安全闸静默失效、在 watchdog 上 = 僵死进程漏杀。
+#   两者已收口到 `_common.read_json()`（裸读数 = 0，ReadError 已接线），
+#   故纳入 scope 纳入静态守护，防止将来回退到手抄读端。
 READ_ENDPOINT_SCOPE = CLOSED_SCRIPTS + (
     "check_gate_design.py",
     "_profile_loader.py",
+    "e3_window.py",
+    "watchdog.py",
 )
 
 # 各脚本真实 CLI 签名（按 argparse 实参补齐，不靠猜测；传错参数会让

@@ -16,9 +16,18 @@ check_doc_consistency / check_redlane_registry）各自手抄的 `_read()` 会�
 
 注意：本模块刻意保持零依赖（仅 stdlib）、零学科常量词，以通过
 check_domain_neutral 的通用层扫描。
+
+R-01/R-02（2026-12-09）：运行态状态文件（熔断窗口 e3-window.json /
+任务句柄 task-handles.json）此前在 e3_window.py / watchdog.py 里各手抄
+一份读端，且只 catch `OSError` —— 漏 `UnicodeDecodeError`（裸栈），
+更漏「JSON 合法但顶层形状不对」（`.get` 抛 AttributeError）。两种都在
+**安全闸**上出事：熔断计数被清零 ⇒ 安全闸静默失效；句柄取不到 pid ⇒
+僵死进程漏杀且零留痕。故补 `read_json()`：把「读不出」「JSON 非法」
+「顶层形状不符」统一升级为 ReadError，由调用点转成显式退出码。
 """
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -58,6 +67,42 @@ def read_text(path: str | Path) -> str | None:
         raise ReadError(f"{p}：{type(e).__name__}: {e}") from e
 
 
+def read_json(path: str | Path, expect: type = dict) -> dict | None:
+    """按 UTF-8 读取 JSON 对象，失败一律升级为 ReadError（R-01/R-02，2026-12-09）。
+
+    返回：
+        dict  —— 读取成功且顶层是 dict
+        None  —— 路径不存在（FileNotFoundError）＝合法缺席
+    抛出：
+        ReadError —— 存在但读不出（非 UTF-8 / 权限 / 竞态删除 / 误传目录），
+                     **或**内容不是合法 JSON，**或**顶层类型不符 `expect`。
+
+    ★为什么把「JSON 非法」和「JSON 合法但顶层形状不对」也归入 ReadError：
+      状态文件（熔断窗口 / 任务句柄）的下游一律按 dict 取键（`.get(...)`）。
+      顶层若是 list，`.get` 会抛 AttributeError —— 裸栈 + rc=1，而在熔断器
+      里 rc=1 的语义是「OPEN（熔断生效）」⇒ **「文件形状坏了」被误读成
+      「熔断了」**，与 exit 3 档的「判据未执行」撞车。故形状不符与编码坏
+      字节同档处理：都判「状态不可信」，绝不降级成空对象。
+
+    ★为什么用 `expect` 参数而不是无条件 dict：不同状态文件语义不同，
+      但本仓当前的读端（熔断窗口 / 任务句柄）都要求顶层是对象。保留参数
+      是为了将来有 list 型状态文件时不必再改签名。
+    """
+    p = Path(path)
+    text = read_text(p)          # None=不存在 / 抛 ReadError（读不出）
+    if text is None:
+        return None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise ReadError(f"{p}：JSONDecodeError: {e}") from e
+    if not isinstance(data, expect):
+        raise ReadError(
+            f"{p}：JSON 顶层类型不符：期望 {expect.__name__}，"
+            f"实得 {type(data).__name__}")
+    return data
+
+
 def log(msg: str, level: str = "INFO") -> None:
     """统一日志输出：所有诊断/进度信息走 stderr，格式 `[LEVEL] msg`。
 
@@ -94,5 +139,5 @@ def guard_cli(fn):
     return wrapper
 
 
-__all__ = ["log", "guard_cli", "read_text", "ReadError"]
+__all__ = ["log", "guard_cli", "read_text", "read_json", "ReadError"]
 

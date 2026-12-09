@@ -33,7 +33,14 @@ E2 是这条链的枢纽——它决定「工具连续失败后是继续重试�
   exit 0  ALIVE     有进展，成员正常推进
   exit 1  DEAD      超过阈值无进展 → 编排者应升级 E3
   exit 2  UNKNOWN   无法判定（无监控对象/通道全不可用）→ 需人工看
-  exit 3  参数/环境错误
+  exit 3  参数/环境错误（含**句柄文件损坏 ⇒ 判据未执行**，R-02 2026-12-09）
+
+  ★exit 3 的两类含义必须可区分（靠 stderr 诊断串）：
+    · 参数错（--task-id 缺失 / WORK_ROOT 不存在）——调用方问题
+    · 句柄文件损坏（task-handles.json 非法 JSON 或读不出）——环境故障，
+      **监控状态不可信**；此时既不能判 UNKNOWN（那会被读成「无需干预」
+      而漏杀僵死进程），也不能判 DEAD（那是「确认已死」的语义）。
+      故统一走 exit 3 + 显式诊断。
 
 用法
 ====
@@ -64,6 +71,12 @@ import sys
 import time
 from pathlib import Path
 
+# R-02（2026-12-09）：读端三态 SSOT——与 e3_window 同款纪律。
+# 旧实现把「JSON 损坏」压成 return {}，而 kill_task 在句柄丢失时走
+# NO_PID 分支 ⇒「文件坏了」被伪装成「未登记 pid」⇒ 僵死进程漏杀（无留痕）。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import ReadError, read_json  # noqa: E402
+
 # 与 harness §3「E2 超时 = 60 秒无进展」一致
 DEFAULT_TIMEOUT_S = 60
 HEARTBEAT_DIR = '.heartbeat'
@@ -87,13 +100,31 @@ def _handles_path(work_root: Path) -> Path:
 
 
 def _load_handles(work_root: Path) -> dict:
+    """读任务句柄文件。R-02（2026-12-09）：读端改走 `_common.read_json()` 三态契约。
+
+    ★为什么必须 fail-closed：句柄文件是 `kill_task` 唯一的 pid 来源。
+      旧实现把「JSON 损坏」与「文件不存在」一起压成 `{}`，而 kill_task
+      对「句柄查不到」走 NO_PID 分支（exit 2，打印「未登记 pid」）⇒
+      **文件损坏被伪装成未登记**，编排者据此以为「没有需要杀的进程」，
+      僵死进程漏杀且零留痕。现在：不存在 ⇒ {}（合法缺席）；
+      存在但读不出/非法 JSON/顶层不是对象 ⇒ 抛 ReadError，由调用点升级
+      为环境错误。
+
+    ★为什么连「顶层不是对象」「条目形状不对」也要拒：下游一律按 dict 取键
+      （`.get(...)`）。顶层若是 list、或某个 task_id 的值不是 dict，都会抛
+      AttributeError ⇒ 裸栈 + rc=1（DEAD 的语义），「文件形状坏了」会被
+      误读成「确认进程已死」⇒ 处置动作完全相反（一个是修文件，一个是升级 E3）。
+    """
     p = _handles_path(work_root)
-    if not p.is_file():
+    data = read_json(p)          # None=不存在（合法缺席）/ 抛 ReadError
+    if data is None:
         return {}
-    try:
-        return json.loads(p.read_text(encoding='utf-8'))
-    except (json.JSONDecodeError, OSError):
-        return {}
+    for tid, h in data.items():
+        if not isinstance(h, dict):
+            raise ReadError(
+                f"{p}：句柄条目 {tid!r} 形状不对：期望 dict，实得 "
+                f"{type(h).__name__}")
+    return data
 
 
 def _save_handles(work_root: Path, data: dict) -> None:
@@ -313,18 +344,30 @@ def main() -> int:
         print(f'WORK_ROOT 不存在: {work_root}', file=sys.stderr)
         return 3
 
-    if args.list:
-        return list_tasks(work_root)
-    if not args.task_id:
-        print('必须给 --task-id（或用 --list）', file=sys.stderr)
+    # R-02（2026-12-09）：句柄文件读不出 ⇒ 显式「判据未执行」= exit 3。
+    # ★为什么不能沿用 exit 2：exit 2 在本脚本的语义是 **UNKNOWN（无法判定）**，
+    #   对应「无监控对象/通道全不可用」；句柄文件损坏是**环境故障**，
+    #   必须与「确实没有任务」区分开，否则编排者会把「监控器坏了」
+    #   读成「一切正常，无需干预」⇒ 僵死进程漏杀。
+    try:
+        if args.list:
+            return list_tasks(work_root)
+        if not args.task_id:
+            print('必须给 --task-id（或用 --list）', file=sys.stderr)
+            return 3
+        if args.register:
+            return register_task(work_root, args.task_id, args.pid, args.timeout_s)
+        if args.heartbeat:
+            return heartbeat(work_root, args.task_id)
+        if args.kill:
+            return kill_task(work_root, args.task_id)
+        return check_task(work_root, args.task_id, args.timeout_s, args.channel)
+    except ReadError as e:
+        print(f'[ERROR] 任务句柄文件损坏，判据未执行: {e}——'
+              f'监控状态不可信，已拒绝按「无任务」继续；'
+              f'请检查该文件（可人工确认后删除重建）',
+              file=sys.stderr)
         return 3
-    if args.register:
-        return register_task(work_root, args.task_id, args.pid, args.timeout_s)
-    if args.heartbeat:
-        return heartbeat(work_root, args.task_id)
-    if args.kill:
-        return kill_task(work_root, args.task_id)
-    return check_task(work_root, args.task_id, args.timeout_s, args.channel)
 
 
 if __name__ == '__main__':

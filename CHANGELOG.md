@@ -3,6 +3,100 @@
 All notable changes to **smart-textbook-team** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.22.2] — 2026-12-09 ★R-01/R-02 运行态状态文件损坏 fail-closed
+
+> 本轮闭环两项**运行期安全闸失效**缺陷。共性病灶：两个执行体各自手抄了一份读端，
+> 把「文件存在但读不出/非法 JSON」与「文件不存在」一起压成 `{}`——这是本仓
+> F3 已在四个门禁脚本上修过、但**漏掉了运行态执行体**的同型假绿。
+
+### Fixed
+
+- **R-01｜`scripts/e3_window.py` 熔断状态文件损坏 ⇒ 安全闸静默失效**
+  - `_load()`（`运行态/e3-window.json`）与 `_load_state()`（`运行态/e3-state.json`）
+    原先均为 `except (json.JSONDecodeError, OSError): return {}`，且**未捕获
+    `UnicodeDecodeError`** ⇒ 坏字节时抛裸 Python 栈，退出码 **1**。
+  - 危害一（安全）：静默 `return {}` ⇒ 熔断计数归零 ⇒ **熔断器在最需要的场景
+    （状态异常）静默失效**，零留痕。
+  - 危害二（可区分性）：rc=1 在本脚本语义是 `OPEN（熔断生效）` ⇒ 编排者会把
+    「熔断器自己坏了」误读成「熔断了」，去找用户处置，实际故障点完全不同。
+  - 危害三（形状）：JSON **合法但顶层是 list**（或窗口记录不是 dict）⇒ 下游
+    `.get()` 抛 `AttributeError` ⇒ 裸栈 + rc=1 ⇒ 同样与 `OPEN` 撞车。
+  - 修复：两处读端改走 `_common.read_json()` 三态契约（读端 SSOT）——
+    文件不存在 ⇒ `{}`（合法缺席）；存在但读不出/非法 JSON/顶层或条目形状不符
+    ⇒ 抛 `ReadError`，由 `main()` 转为 **exit 3（判据未执行）+ 中文诊断**
+    （含文件路径与失败类型）。四个入口（`record` / `probe` / `status` /
+    `list_all`）统一走该路径。
+  - 附带修正读序：`list_all()` 原先在 `if not data` 早退**之后**才读状态文件
+    ⇒ 「窗口合法缺席 + 状态文件损坏」会打出 `NO_WINDOWS + exit 0`（损坏被
+    伪装成「没有窗口」）。现两个运行态真相都在早退之前读完。
+
+- **R-02｜`scripts/watchdog.py` 任务句柄文件损坏 ⇒ 僵死进程漏杀**
+  - `_load_handles()`（`运行态/task-handles.json`）同款手抄读端。
+  - 危害：`kill_task` 是僵死进程的**唯一终止路径**，句柄读不出 ⇒ 走
+    `NO_PID={task_id}` 分支（exit 2，打印「未登记 pid」）⇒ **「文件坏了」被
+    伪装成「没登记过」** ⇒ 编排者据此以为无进程需杀 ⇒ 漏杀且零留痕。
+  - 同款形状危害：顶层是 list / 条目不是 dict ⇒ `.get()` 抛 `AttributeError`
+    ⇒ 裸栈 + rc=1，而 rc=1 在本脚本是 `DEAD（确认已死）` ⇒ 处置动作完全相反。
+  - 修复：读端改走 `_common.read_json()` 三态契约；坏字节 ⇒ **exit 3 +
+    中文诊断**（含路径与失败类型），五个入口（`register_task` / `heartbeat` /
+    判存活 / `kill_task` / `list_tasks`）统一。exit 3 与既有语义严格分层：
+    不落 exit 2（`UNKNOWN` 会被读成「无需干预」⇒ 同样漏杀）、不落 exit 1
+    （`DEAD` 是「确认已死」的语义）。
+
+### Changed
+
+- **`scripts/_common.py` 新增 `read_json()`**（读端 SSOT 扩展）：把「读不出」
+  「JSON 非法」「顶层类型不符 `expect`」三类失败统一升级为 `ReadError`，
+  绝不降级成空对象。与既有 `read_text()` 同款三态契约（`str` / `None` /
+  抛 `ReadError`），供运行态状态文件读端复用。
+- 两个脚本的模块 docstring 补写 exit 3 的**两类含义**（参数错 vs 状态文件损坏）
+  及各自的判据处置口径——避免调用方把 exit 3 一律当成「参数写错了」。
+- `scripts/watchdog.py` 新增 `sys.path` 注入 + `_common` 导入（此前该脚本
+  **完全没有** `_common` 依赖，是读端口径分裂的源头之一）。
+- **`tests/test_read_endpoints.py` 静态守护 scope 扩容**：`e3_window.py` 与
+  `watchdog.py` 此前属「分期债务」不在 scope 内（裸读数未计），现纳入
+  `READ_ENDPOINT_SCOPE` ⇒ 静态判据禁止这两个脚本回退到手抄读端，防止
+  本轮修复被将来改动悄悄撤销。
+
+### Verified
+
+- **负向回归用例 27 条**（新建 `tests/test_runtime_state_failclosed.py`，
+  为 R-01/R-02 负向用例的**唯一权威源**）：
+  - 覆盖三处读端各自的坏字节（非法 JSON / 非 UTF-8 字节 / 路径是目录）×
+    全部相关入口（e3_window 四入口、watchdog 五入口，含「判存活」这个
+    无 flag 的默认动作）；
+  - 覆盖**形状损坏**：顶层是 list、窗口记录不是 dict、句柄条目不是 dict、
+    状态条目不是 dict；
+  - 断言**退出码 3 + 中文诊断 + 诊断含路径与失败类型**；
+  - 断言**不得出现 `NO_WINDOWS` / `NO_TASKS` / `NO_PID` / `STATE=` /
+    `VERDICT=`**（合法缺席与判定结果的专属输出）；
+  - 断言**不得抛裸 Python 栈**（`Traceback` 不在 stderr）；
+  - 正向不回归：熔断照常触发（连续 2 次 E3 ⇒ exit 1 `STATE=OPEN`）、
+    合法缺席仍走 `NO_TASKS` / `NO_WINDOWS` + exit 0。
+- **负控制自证**（PK-TEST-01 铁律，两种手段并行）：
+  - **生产码就地改坏 → 逐字节还原**（主理人执行）：负控制 1 改坏 `_load`
+    ⇒ 2 条立红；负控制 2 改坏 `_load_handles` ⇒ 3 条立红；每轮均 sha256
+    比对确认还原后复绿；
+  - **沙箱副本负控制固化进测试**（`TestNegativeControlIsNotVacuous`，
+    D1–D5）：把旧式手抄读端注入 `scripts/` 的**整目录副本**（单文件副本会
+    因兄弟模块解析不到而行为漂移），用**与正例同一套断言函数**跑它 ⇒ 必须
+    立红；D5 断言负控制跑完后**生产代码逐字节未变**（不靠 try/finally 还原
+    生产资产——本仓历史教训：进程被 SIGTERM 时 finally 不执行，破坏样本会
+    永久留在生产资产）。
+- 全量 pytest：**752 passed / 3 skipped**（基线 725 ⇒ +27）；
+  `tests/run_all.py --fast` **16 机械门禁全绿**；`pyflakes` 零告警；
+  `py_compile` 通过；`git diff --check` 干净。
+
+### Compatibility
+
+- **无破坏性变更**：正常路径（文件不存在 / 合法 JSON / 合法形状）行为
+  **逐字节不变**，既有 725 条用例零改动通过；仅「文件存在但读不出/形状不对」
+  这一此前无覆盖的场景由「静默降级 / 裸栈」改为「exit 3 + 诊断」。
+- 依赖不变（零新增第三方依赖）；`_common.py` 的新增只做**加法**
+  （新增 `read_json()` 与 `import json`），既有 `read_text()` / `guard_cli()`
+  / `log()` 行为与签名均未改动。
+- **无 skill 升版**：本轮未触及 `skills/*/SKILL.md` 正文 ⇒ 不触发 T6b 漂移对。
+
 ## [2.22.1] — 2026-12-08 ★C-03 三门禁执行点接线 + T-02 元护栏加固
 
 > 本轮闭环 2026-12-08 全库审计的 C-03（高）与 T-02 两项。核心病灶是本仓记载过的
