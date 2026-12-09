@@ -3,6 +3,59 @@
 All notable changes to **smart-textbook-team** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.22.1] — 2026-12-08 ★C-03 三门禁执行点接线 + T-02 元护栏加固
+
+> 本轮闭环 2026-12-08 全库审计的 C-03（高）与 T-02 两项。核心病灶是本仓记载过的
+> 「脚本存在≠生效」老病——v2.22.0 新增的三个门禁只出现在 pytest 里，CI / run_all /
+> stt 三条生产链路零执行点，脚本写得再对也不会在真实流程里被调用。
+
+### Fixed
+
+- **C-03 三门禁生产接线（高）**：`check_access_status.py`（AS-0～AS-4）/
+  `check_patch.py`（P3.6-1～5）/ `term_table_diff.py`（TT-1～TT-4）此前零生产执行点。
+  现接入三条链路：
+  - **CI**（`harness-gate.yml`）：各增 1 个正负双向 step（CI 34→37 步）。每个 step
+    **不只断言 rc**——正例逐条断言判据 id 全 PASS，负例断言命中判据 id **且**命中
+    诊断串，输入缺失断言 rc=2 且有中文诊断，防 argparse 用法错误凑出假 rc=2
+    （M-1/M-2/M-3 元护栏要求）。
+  - **run_all**（`tests/run_all.py`）：STEPS 13→17 项（机械门禁 13→16 条），夹具
+    运行期 tempfile 生成（沿用「不入库固定样例」纪律）。
+  - **stt CLI**（`scripts/stt.py`）：新增 `gate --phase governance` 门禁组。**非
+    13 态流水线新增相位**（W6「不新增相位」纪律不变），三条判据用 `_merge_rc`
+    串联**不短路**——前一条红了右侧仍执行（NEW-03 教训：禁 `rc = rc or _run(...)`）。
+    缺任一必填输入 ⇒ rc=2 + 中文诊断，不静默跳过任何门禁。
+- **T-02 元护栏加固**：三个新门禁纳入 `tests/test_negative_controls.py` 的
+  `PRODUCTION_PREDICATES`（守卫与被守卫共用同一生产谓词，不复制判定逻辑）；
+  manifest 扩至 72 夹具（58 红 / 14 绿，新增 28 条含真实病灶：正文 `[实·A1]`
+  升报但溯源表仍 A4、GBK 坏字节伪装 UTF-8 等）。
+- **提交期陷阱堵口**：新夹具曾以 `git add -N`（intent-to-add）入库，index 记空 blob
+  `e69de29` 而工作树有内容——只 commit 当前 index 会让夹具**空内容入库**，CI 干净
+  检出后夹具全空，复现 v2.21.0「本地绿 / CI 红」。已实体化 70 个夹具
+  （唯一保留的空 blob 是 `patch_missing/.gitkeep`，本就应为空的目录占位）。
+
+### Changed
+
+- 声明计数同步：CI 34→37 步（workflow 头注 + README）、本地机械门禁 13→16 条
+  （`count_run_all_steps` 实测 16，与运行时 print 同源）、`test_doc_consistency`
+  的 D8 计数断言 34/13/14→37/16/17（D8 负向例仍用 17 作反例，口径未漂）。
+
+### Verified
+
+- 主理人独立复验：`run_all --fast` 17 步全绿 / **pytest 725 passed 3 skipped**
+  （exit 0，118.60s）/ `pyflakes` 0 告警 / `py_compile` OK / `git diff --check` 干净 /
+  `package_release --check` rc=0（334 文件）/ 负控制 75 passed。
+- 三门禁 9 向负证主理人逐条实测：正例 rc=0 且判据全 PASS、负例 rc=1 且命中判据 id
+  + 诊断串、缺输入 rc=2 且有中文诊断——与 CI step 断言串逐字吻合。
+- 不短路实证：`test_stt_gate_governance_access_fail_still_runs_other_two` 断言
+  AS-1 红了之后 patch 与术语判据**仍被执行**。
+
+### Compatibility
+
+- **无 skill 版本变更**（本轮未改任何 `skills/*/SKILL.md`）⇒ 不触发 T6b
+  skill_version 漂移对，三个 skill 的 frontmatter 与用例集版本保持不动。
+- `stt gate --phase governance` 是新增 CLI 门禁组，既有六个相位行为不变；
+  `stt env` 输出新增三行脚本存在性诊断（安装态裁剪时可提前发现缺失）。
+
 ## [2.22.0] — 2026-12-06 ★红道功能闭环：NEW-02 口径对齐 + P0-2/P0-3/P0-6 三项缺口
 
 > 本轮把已复验的四项红道功能与 R-11 订正统一提版；版本声明（install.sh / install.ps1 /

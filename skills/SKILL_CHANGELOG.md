@@ -3,6 +3,30 @@
 > 跟踪每个 skill 的版本演进、变更条目、兼容性说明、触发词增删。
 > 起始版本：evo-11（团队 v2.0.0）；维护人：team-lead（糜编澜）
 
+## 团队级 v2.22.1（2026-12-08）
+
+**Skill 正文**：**本轮无 skill 升版**。C-03 批次未改动任何 `skills/*/SKILL.md` 正文
+⇒ 三个 skill 的 frontmatter `version` 与用例集 `skill_version` 全部保持不动
+⇒ 不触发 T6b 版本漂移对。
+
+- citation-verify v1.10.0（不变）
+- textbook-pipeline-workflow v1.7.0（不变）
+- task-router v1.5.0（不变）
+
+**关联执行体（不写 SKILL 正文）**：v2.22.0 新增的三个门禁此前只出现在 pytest 里，
+CI / run_all / stt 三条生产链路**零执行点**——「脚本存在≠生效」老病复发。本轮把它们
+接入三条生产链路：
+
+- **CI**：各增 1 个正负双向 step（CI 34→37 步）。每个 step 不只断言 rc——正例逐条
+  断言判据 id 全 PASS，负例断言命中判据 id **且**命中诊断串，输入缺失断言 rc=2 且有
+  中文诊断（防 argparse 用法错误凑出假 rc=2，满足 M-1/M-2/M-3）。
+- **run_all**：STEPS 13→17 项（机械门禁 13→16 条）。
+- **stt CLI**：新增 `gate --phase governance` 门禁组。**非 13 态流水线新增相位**
+  （W6「不新增相位」纪律不变）；三条判据用 `_merge_rc` 串联**不短路**。
+
+**兼容性**：`stt gate --phase governance` 是新增 CLI 门禁组，既有六个相位行为不变；
+`stt env` 输出新增三行脚本存在性诊断。
+
 ## 团队级 v2.22.0（2026-12-06）
 
 **Skill 正文**：本轮红道惯例链闭环，三个 skill 升版（frontmatter `version` 与用例集

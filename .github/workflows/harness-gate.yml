@@ -20,7 +20,7 @@ name: harness-gate
 #   8) 相位一致性门禁         PHASE_ORDER 唯一权威，文档只许引用不许复述（ADR-04，2026-11-01）
 #   9) 协议组件评测门禁       protocol_eval.py 总分 >= 0.80 + 每组件 >= 0.80（R1，2026-11-05）
 #                          —— 闭环末环「评测回归」的执行体；此前只存在于文档文字、零实现
-#  （以上 9 项为门禁**族**，实际展开为 34 个 step —— 族与 step 是多对一关系）
+#  （以上 9 项为门禁**族**，实际展开为 37 个 step —— 族与 step 是多对一关系）
 #      ★v2.20.9：新增「门禁1 / 门禁2 / 门禁3.3」三个双向 step（接线既有脚本 +
 #        补 3.3 执行体）。判据执行体口径（原 2026-12-03 实测口径已被 R-11 取代，
 #        勿再写成「3.1/3.4 至今无机械执行体」「其余四项都有脚本」）：
@@ -32,8 +32,9 @@ name: harness-gate
 #        · G3.5 checklist ↔ alignment_report 条目 ID 集合勾稽（无 checklist ⇒ N/A）；
 #        · 3.2 净字数仍由 count_net_words.py 判（脚本值唯一权威）；
 #        · build_manuscript.py 仍不判 3.1/3.4（只做图位↔代码块配对与 orphan 告警）。
-#      ★2026-12-02 实测订正：原写「30 个 step」，当时实测真值为 31；v2.20.9 后为 34
-#        （32 个具名 `- name:` step + 2 个无 name 的 `uses:` step：
+#      ★2026-12-02 实测订正：原写「30 个 step」，当时实测真值为 31；v2.20.9 后为 34；
+#        C-03 接线三个新门禁（引用访问状态 / patch 边界 / 术语表变更影响面）后为 37
+#        （35 个具名 `- name:` step + 2 个无 name 的 `uses:` step：
 #         actions/checkout@v5 与 actions/setup-python@v6）。
 #        计数口径 = check_doc_consistency.py 的 count_workflow_steps_per_job()
 #        （按 job 分块统计，与 yaml.safe_load 取值一致）。
@@ -1570,6 +1571,190 @@ jobs:
             echo "::error::门禁3.3 YAML 畸形期望 rc=2，实得 rc=$rc"; cat "$G33/err.txt"; exit 1
           fi
           echo "[OK] 门禁3.3 畸形 YAML：rc=2（判据未执行 ≠ 通过）"
+
+      # C-03 接线（2026-12-08）：v2.22.0 三个新门禁此前只在 pytest 出现，CI /
+      # run_all / stt 三条生产链路 0 命中。每个 step 正负双向，且**不只断言 rc**——
+      # 必须命中判据 id 标记与诊断串，防 argparse 用法错误凑出假 rc=2（M-1/M-2/M-3）。
+      - name: 引用访问状态门禁 正负双向（AS-0～AS-4）
+        run: |
+          set -eo pipefail
+          AS=/tmp/stt-gate-access
+          rm -rf "$AS"; mkdir -p "$AS"
+          cat > "$AS/draft.md" <<'MD'
+          ---
+          教材名: 门禁夹具
+          ---
+          # 正文
+
+          已有研究支持该结论 [引·A4]（PMID:11111111）。
+
+          ## 溯源表
+
+          | 标识符 | 访问状态 | 受限原因 | 签字 |
+          |---|---|---|---|
+          | PMID:11111111 | A4 | 付费墙 | 作者 |
+
+          ## 受限文献清单
+
+          | 标识符 | 标题 | 受限原因 | 可获取途径 | 签字 |
+          |---|---|---|---|---|
+          | PMID:11111111 | A title | 付费墙 | 馆际互借 | 作者 |
+          MD
+          # ① 正例：A4 声明/溯源/清单三处一致 ⇒ rc=0 且五条判据全 PASS
+          rc=0
+          python3 scripts/check_access_status.py --draft "$AS/draft.md" > "$AS/pos.txt" 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::访问状态正例被判失败（rc=$rc）"; cat "$AS/pos.txt"; exit 1
+          fi
+          for c in AS-0 AS-1 AS-2 AS-3 AS-4; do
+            grep -q "\[PASS\] $c" "$AS/pos.txt" || {
+              echo "::error::访问状态正例 $c 未 PASS"; cat "$AS/pos.txt"; exit 1; }
+          done
+          echo "[OK] 引用访问状态正例：AS-0～AS-4 全 PASS"
+          # ② 负例：A4 升报 A1 而溯源表仍 A4 ⇒ rc=1 + [FAIL] AS-1 + 升报诊断
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("/tmp/stt-gate-access/draft.md")
+          t = p.read_text(encoding="utf-8")
+          bad = t.replace("[引·A4]", "[实·A1]", 1)
+          assert bad != t, "负例夹具未生效：A4 未被改成 A1"
+          Path("/tmp/stt-gate-access/neg.md").write_text(bad, encoding="utf-8")
+          PY
+          rc=0
+          python3 scripts/check_access_status.py --draft "$AS/neg.md" > "$AS/neg.txt" 2>&1 || rc=$?
+          if [ "$rc" -ne 1 ]; then
+            echo "::error::访问状态负向期望 rc=1，实得 rc=$rc"; cat "$AS/neg.txt"; exit 1
+          fi
+          grep -q "\[FAIL\] AS-1" "$AS/neg.txt" || {
+            echo "::error::访问状态负向未命中 AS-1"; cat "$AS/neg.txt"; exit 1; }
+          grep -q "A4 升报 A1" "$AS/neg.txt" || {
+            echo "::error::访问状态负向缺「A4 升报 A1」诊断串"; cat "$AS/neg.txt"; exit 1; }
+          echo "[OK] 引用访问状态负向：AS-1 拦截 A4 升报 A1"
+          # ③ 输入缺失 ⇒ rc=2 + 诊断串（判据未执行 ≠ 通过）
+          rc=0
+          python3 scripts/check_access_status.py --draft "$AS/nope.md" > "$AS/err.txt" 2>&1 || rc=$?
+          if [ "$rc" -ne 2 ]; then
+            echo "::error::访问状态输入缺失期望 rc=2，实得 rc=$rc"; cat "$AS/err.txt"; exit 1
+          fi
+          grep -q "draft 不存在" "$AS/err.txt" || {
+            echo "::error::访问状态 rc=2 未给出「draft 不存在」诊断（疑似 argparse 假红）"; cat "$AS/err.txt"; exit 1; }
+          echo "[OK] 引用访问状态输入缺失：rc=2 + 诊断串"
+
+      - name: 门禁3.6 patch 边界 正负双向（P3.6-1～5）
+        run: |
+          set -eo pipefail
+          P=/tmp/stt-gate-patch
+          rm -rf "$P"; mkdir -p "$P"
+          cat > "$P/patch.md" <<'MD'
+          ---
+          patch_id: p1
+          ---
+          # 微改提案
+
+          - 本章介绍病原。
+          + 该章介绍病原。
+          MD
+          # ① 正例：纯文字微改、归属者写入 ⇒ rc=0 且五条判据全 PASS
+          rc=0
+          python3 scripts/check_patch.py --patch "$P/patch.md" --writer subject-writer > "$P/pos.txt" 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::patch 正例被判失败（rc=$rc）"; cat "$P/pos.txt"; exit 1
+          fi
+          for c in P3.6-1 P3.6-2 P3.6-3 P3.6-4 P3.6-5; do
+            grep -q "\[PASS\] $c" "$P/pos.txt" || {
+              echo "::error::patch 正例 $c 未 PASS"; cat "$P/pos.txt"; exit 1; }
+          done
+          echo "[OK] 门禁3.6 正例：P3.6-1～5 全 PASS"
+          # ② 负例：新增无标签数值句 ⇒ rc=1 + [FAIL] P3.6-2 + 「无标签数值」诊断
+          cat > "$P/neg.md" <<'MD'
+          ---
+          patch_id: p1
+          ---
+          # 微改提案
+
+          - 本章介绍病原。
+          + 该章介绍病原。
+          + 该比例上升至 30%。
+          MD
+          rc=0
+          python3 scripts/check_patch.py --patch "$P/neg.md" --writer subject-writer > "$P/neg.txt" 2>&1 || rc=$?
+          if [ "$rc" -ne 1 ]; then
+            echo "::error::patch 负向期望 rc=1，实得 rc=$rc"; cat "$P/neg.txt"; exit 1
+          fi
+          grep -q "\[FAIL\] P3.6-2" "$P/neg.txt" || {
+            echo "::error::patch 负向未命中 P3.6-2"; cat "$P/neg.txt"; exit 1; }
+          grep -q "无标签数值" "$P/neg.txt" || {
+            echo "::error::patch 负向缺「无标签数值」诊断串"; cat "$P/neg.txt"; exit 1; }
+          echo "[OK] 门禁3.6 负向：P3.6-2 拦截新增无标签数值句"
+          # ③ 输入缺失 ⇒ rc=2 + 诊断串
+          rc=0
+          python3 scripts/check_patch.py --patch "$P/nope.md" --writer subject-writer > "$P/err.txt" 2>&1 || rc=$?
+          if [ "$rc" -ne 2 ]; then
+            echo "::error::patch 输入缺失期望 rc=2，实得 rc=$rc"; cat "$P/err.txt"; exit 1
+          fi
+          grep -q "patch 不存在" "$P/err.txt" || {
+            echo "::error::patch rc=2 未给出「patch 不存在」诊断（疑似 argparse 假红）"; cat "$P/err.txt"; exit 1; }
+          echo "[OK] 门禁3.6 输入缺失：rc=2 + 诊断串"
+
+      - name: 术语表变更影响面 正负双向（TT-1～TT-4）
+        run: |
+          set -eo pipefail
+          T=/tmp/stt-gate-terms
+          rm -rf "$T"; mkdir -p "$T"
+          # 章节依赖夹具已 git 跟踪（v2.21.1 空目录教训），CI 检出必然存在。
+          cp -R tests/fixtures/chapter_deps "$T/章节"
+          cat > "$T/term-old.md" <<'MD'
+          # 术语表
+
+          | 标准写法 | 允许别名 | 禁用写法 | 首次出现 | 来源 |
+          |---|---|---|---|---|
+          | 五维鉴别框架 | 五维框架 | 五维诊断 | ch_01 | 教材自拟 |
+          | 新城疫 | 鸡新城疫 | ND | ch_01 | WOAH |
+          MD
+          cp "$T/term-old.md" "$T/term-new.md"
+          LEAD=smart-textbook-team-team-lead
+          # ① 正例：无变更 + 主理人写入 ⇒ rc=0 且四条判据全 PASS
+          rc=0
+          python3 scripts/term_table_diff.py --old "$T/term-old.md" --new "$T/term-new.md" \
+            --work-root "$T" --writer "$LEAD" > "$T/pos.txt" 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::术语表正例被判失败（rc=$rc）"; cat "$T/pos.txt"; exit 1
+          fi
+          for c in TT-1 TT-2 TT-3 TT-4; do
+            grep -q "\[PASS\] $c" "$T/pos.txt" || {
+              echo "::error::术语表正例 $c 未 PASS"; cat "$T/pos.txt"; exit 1; }
+          done
+          echo "[OK] 术语表变更正例：TT-1～TT-4 全 PASS"
+          # ② 负例：标准写法改名且无人工签字 ⇒ rc=1 + [FAIL] TT-2 + 「缺人工签字」
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("/tmp/stt-gate-terms/term-new.md")
+          t = p.read_text(encoding="utf-8")
+          bad = t.replace("| 五维鉴别框架 |", "| 五维鉴别矩阵 |", 1)
+          assert bad != t, "负例夹具未生效：标准写法未改名"
+          Path("/tmp/stt-gate-terms/term-neg.md").write_text(bad, encoding="utf-8")
+          PY
+          rc=0
+          python3 scripts/term_table_diff.py --old "$T/term-old.md" --new "$T/term-neg.md" \
+            --work-root "$T" --writer "$LEAD" > "$T/neg.txt" 2>&1 || rc=$?
+          if [ "$rc" -ne 1 ]; then
+            echo "::error::术语表负向期望 rc=1，实得 rc=$rc"; cat "$T/neg.txt"; exit 1
+          fi
+          grep -q "\[FAIL\] TT-2" "$T/neg.txt" || {
+            echo "::error::术语表负向未命中 TT-2"; cat "$T/neg.txt"; exit 1; }
+          grep -q "缺人工签字" "$T/neg.txt" || {
+            echo "::error::术语表负向缺「缺人工签字」诊断串"; cat "$T/neg.txt"; exit 1; }
+          echo "[OK] 术语表变更负向：TT-2 拦截定义性红道缺签字"
+          # ③ 输入缺失 ⇒ rc=2 + 诊断串
+          rc=0
+          python3 scripts/term_table_diff.py --old "$T/nope.md" --new "$T/term-new.md" \
+            --work-root "$T" --writer "$LEAD" > "$T/err.txt" 2>&1 || rc=$?
+          if [ "$rc" -ne 2 ]; then
+            echo "::error::术语表输入缺失期望 rc=2，实得 rc=$rc"; cat "$T/err.txt"; exit 1
+          fi
+          grep -q "旧术语表不存在" "$T/err.txt" || {
+            echo "::error::术语表 rc=2 未给出「旧术语表不存在」诊断（疑似 argparse 假红）"; cat "$T/err.txt"; exit 1; }
+          echo "[OK] 术语表变更输入缺失：rc=2 + 诊断串"
 
       # 同步义务: tests/test_smart_textbook_team.py 与 tb-writer 仓库副本保持同源
       # (SSOT 在包内, tb-writer 侧为评测适配器; 任一侧修改须同步另一侧)

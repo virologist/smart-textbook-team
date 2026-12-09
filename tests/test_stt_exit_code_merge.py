@@ -51,11 +51,17 @@ def test_merge_rc_semantics():
 
 
 def test_no_short_circuit_merge_remains():
-    """源码级守卫：三处串联点不得回流 `rc = rc or c`。"""
+    """源码级守卫：六处串联点不得回流 `rc = rc or c`。
+
+    C-03（2026-12-08）把三个新门禁挂进 governance 门禁组，新增 3 个合并点：
+    _run_consistency 1 + produce 2 + governance 3 = 6。新增/删除串联点必须同步
+    本断言，否则「串联不短路」守卫会空转（PK-TEST-01）。
+    """
     src = STT_PY.read_text(encoding='utf-8')
     assert 'rc = rc or c' not in src, '仍有 `rc = rc or c` 串联点'
     # 只数真实代码行（8 空格缩进、无 docstring 反引号），避免把 helper
     # docstring 里的示例行误计为调用点——第一版用 src.count() 就踩了这个坑。
     n = sum(1 for ln in src.splitlines()
             if ln == '        rc = _merge_rc(rc, c)')
-    assert n == 3, f'合并点应为 3 处（_run_consistency 1 + produce 2），实测 {n}'
+    assert n == 6, (
+        f'合并点应为 6 处（_run_consistency 1 + produce 2 + governance 3），实测 {n}')

@@ -57,6 +57,12 @@ PRODUCTION_PREDICATES = {
     "check_md_links": ("main", "check_links"),
     "check_cross_refs": ("main", "check"),
     "check_gate_produce": ("main", "check"),
+    # C-03/T-02（2026-12-08）：v2.22.0 三个新门禁纳入同一元护栏——
+    # 三者都有真实 CLI main() + 报告级 check()，M-2 要求守卫与被守卫共用
+    # 同一生产谓词，本文件不复制任何判定逻辑。
+    "check_access_status": ("main", "check"),
+    "check_patch": ("main", "check"),
+    "term_table_diff": ("main", "check"),
 }
 
 assert MANIFEST.is_file(), f"负控制 manifest 缺失：{MANIFEST}"

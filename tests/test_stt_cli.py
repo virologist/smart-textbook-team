@@ -234,3 +234,92 @@ def test_stt_gate_produce_missing_args_exit_2():
                            capture_output=True, text=True)
         assert r.returncode == 2, f"{argv} 未判 exit 2：{r.stdout}{r.stderr}"
         assert "需要 --target" in r.stderr, f"{argv} 缺中文诊断：{r.stderr}"
+
+
+# ══════════════════════════════════════════════════════════════════════
+# governance 门禁组（C-03）：三个 v2.22.0 新门禁的生产派发落点。
+# 参照 produce 3.2+3.3 范式：每条判据先 _run 存 c，再 _merge_rc 合并——
+# 前一条红了右侧仍执行，否则「脚本存在但零执行点」换个姿势复发。
+# ══════════════════════════════════════════════════════════════════════
+
+_GOV_TERM = ("# 术语表\n\n"
+             "| 标准写法 | 允许别名 | 禁用写法 | 首次出现 | 来源 |\n"
+             "|---|---|---|---|---|\n"
+             "| 五维鉴别框架 | 五维框架 | 五维诊断 | ch_01 | 教材自拟 |\n"
+             "| 新城疫 | 鸡新城疫 | ND | ch_01 | WOAH |\n")
+
+_GOV_ACCESS = ("---\n教材名: 门禁夹具\n---\n"
+               "# 正文\n\n"
+               "已有研究支持该结论 [引·A4]（PMID:11111111）。\n\n"
+               "## 溯源表\n\n"
+               "| 标识符 | 访问状态 | 受限原因 | 签字 |\n"
+               "|---|---|---|---|\n"
+               "| PMID:11111111 | A4 | 付费墙 | 作者 |\n\n"
+               "## 受限文献清单\n\n"
+               "| 标识符 | 标题 | 受限原因 | 可获取途径 | 签字 |\n"
+               "|---|---|---|---|---|\n"
+               "| PMID:11111111 | A title | 付费墙 | 馆际互借 | 作者 |\n")
+
+_GOV_PATCH = ("---\npatch_id: p1\n---\n"
+              "# 微改提案\n\n"
+              "- 本章介绍病原。\n"
+              "+ 该章介绍病原。\n")
+
+TEAM_LEAD = "smart-textbook-team-team-lead"
+
+
+def _gov_fixtures(access_text: str = _GOV_ACCESS) -> dict:
+    b = _setup()
+    draft = b / "access.md"
+    draft.write_text(access_text, encoding="utf-8")
+    patch = b / "patch.md"
+    patch.write_text(_GOV_PATCH, encoding="utf-8")
+    old = b / "term-old.md"
+    old.write_text(_GOV_TERM, encoding="utf-8")
+    new = b / "term-new.md"
+    new.write_text(_GOV_TERM, encoding="utf-8")
+    work = b / "work"
+    shutil.copytree(PKG / "tests" / "fixtures" / "chapter_deps", work / "章节")
+    return {"access": draft, "patch": patch, "old": old, "new": new, "work": work}
+
+
+def _gate_governance(f: dict) -> subprocess.CompletedProcess:
+    return subprocess.run([
+        sys.executable, str(STT), "gate", "--phase", "governance",
+        "--access-draft", str(f["access"]),
+        "--patch", str(f["patch"]), "--writer", "subject-writer",
+        "--old", str(f["old"]), "--new", str(f["new"]),
+        "--work-root", str(f["work"]), "--term-writer", TEAM_LEAD,
+    ], capture_output=True, text=True)
+
+
+def test_stt_gate_governance_all_three_pass():
+    """正例：三判据全过 ⇒ rc=0，且三条 `=== 脚本 ===` 段标题都在。"""
+    r = _gate_governance(_gov_fixtures())
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    for script in ("check_access_status.py", "check_patch.py", "term_table_diff.py"):
+        assert f"=== {script}" in out, f"governance 未派发 {script}：{out}"
+    for cid in ("AS-0", "P3.6-1", "TT-1"):
+        assert f"[PASS] {cid}" in out, out
+
+
+def test_stt_gate_governance_access_fail_still_runs_other_two():
+    """首条红（AS-1）⇒ rc=1，但 patch 与术语表判据仍须执行（不短路）。"""
+    r = _gate_governance(_gov_fixtures(_GOV_ACCESS.replace("[引·A4]", "[实·A1]", 1)))
+    out = r.stdout + r.stderr
+    assert r.returncode == 1, out
+    assert "[FAIL] AS-1" in out, out
+    assert "=== check_patch.py" in out, f"AS-1 红了之后 patch 未执行（短路）：{out}"
+    assert "[PASS] P3.6-1" in out, out
+    assert "=== term_table_diff.py" in out, f"AS-1 红了之后术语判据未执行（短路）：{out}"
+    assert "[PASS] TT-1" in out, out
+
+
+def test_stt_gate_governance_missing_args_exit_2():
+    """缺任一必填参数 ⇒ rc=2 + 中文诊断，不得静默跳过任何门禁。"""
+    r = subprocess.run([sys.executable, str(STT), "gate", "--phase", "governance"],
+                       capture_output=True, text=True)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "需要 --access-draft" in r.stderr, r.stderr
+    assert "--term-writer" in r.stderr, r.stderr

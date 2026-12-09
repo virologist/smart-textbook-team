@@ -7,7 +7,8 @@ run_all.py — 本地全量回归统一入口
           防漏收新测试却报全绿）② 静态契约评测（计分项数以评测器输出为准）
           ③ 机械门禁（步数以本文件 STEPS 列表为准，静态契约步计入 ②）：
           相位/文档/中立/挂载/引用/链接核验/用例/frontmatter/红道登记/清单同步/
-          门禁1/门禁2/门禁3.3（v2.20.9 接入，夹具运行期生成）
+          门禁1/门禁2/门禁3.3（v2.20.9 接入，夹具运行期生成）/
+          引用访问状态/门禁3.6 patch/术语表变更（C-03 接入，夹具运行期生成）
 
 判据集说明（诚实声明）：CI harness-gate.yml 另有大量端到端 step，且只单跑少数
 pytest 文件（具体以 workflow 实际引用为准）；本文件与 CI 判据集**不完全同源**
@@ -31,7 +32,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 def _build_gate_fixtures() -> dict:
-    """为门禁 1 / 2 / 3.3 生成确定性夹具（落临时目录，运行期重建）。
+    """为门禁 1 / 2 / 3.3 + C-03 三新门禁生成确定性夹具（临时目录，运行期重建）。
 
     ★为何不入库固定样例（三条理由，都是踩过的坑）：
       ① 本仓当前**没有任何 draft / 检索稿样例**入库——新增样例会被「学科中立 /
@@ -44,8 +45,9 @@ def _build_gate_fixtures() -> dict:
     故一律 tempfile 生成 + atexit 清理，跨机器/跨次运行结果一致。
 
     注：本文件各 step 只做**正向冒烟**（命令能跑通且判 PASS）；每个门禁的
-    「负例必须红」由 `tests/test_check_gate_*.py` 与 CI 对应 step 双向实证，
-    不在此重复（避免同一断言两处维护而漂移）。
+    「负例必须红」由 `tests/test_check_gate_*.py` / 三个新门禁各自的 pytest 与
+    CI 对应 step 双向实证（C-03 三步在 CI 均为正例 rc=0 + 负例 rc=1/2 + 判据
+    id 与诊断串断言），不在此重复（避免同一断言两处维护而漂移）。
     """
     d = Path(tempfile.mkdtemp(prefix="stt-runall-gates-"))
     atexit.register(shutil.rmtree, d, ignore_errors=True)
@@ -93,9 +95,54 @@ def _build_gate_fixtures() -> dict:
         "# 第1章 夹具正文\n",
         encoding="utf-8")
 
+    # C-03 ①：引用访问状态——A4 付费墙，正文标注 / 溯源表 / 受限清单三处一致
+    (d / "access_draft.md").write_text(
+        "---\n教材名: 夹具教材\n章节号: ch01\n---\n"
+        "# 正文\n\n"
+        "已有研究支持该结论 [引·A4]（PMID:11111111）。\n\n"
+        "## 溯源表\n\n"
+        "| 标识符 | 访问状态 | 受限原因 | 签字 |\n"
+        "|---|---|---|---|\n"
+        "| PMID:11111111 | A4 | 付费墙 | 作者 |\n\n"
+        "## 受限文献清单\n\n"
+        "| 标识符 | 标题 | 受限原因 | 可获取途径 | 签字 |\n"
+        "|---|---|---|---|---|\n"
+        "| PMID:11111111 | A title | 付费墙 | 馆际互借 | 作者 |\n",
+        encoding="utf-8")
+
+    # C-03 ②：门禁 3.6——纯文字 patch，归属者 subject-writer（无标签/编号/术语变更）
+    (d / "patch.md").write_text(
+        "---\npatch_id: p1\n---\n"
+        "# 微改提案\n\n"
+        "- 本章介绍病原。\n"
+        "+ 该章介绍病原。\n",
+        encoding="utf-8")
+
+    # C-03 ③：术语表变更——无变更（表述性黄道的宽松形态）+ 主理人写入。
+    # 章节依赖必须 ≥2 章，直接复制仓库内已 git 跟踪的 chapter_deps 夹具到临时目录，
+    # 不在仓库内造样例（沿用本函数顶部「不入库固定样例」的三条理由）。
+    term_old = d / "term-old.md"
+    term_old.write_text(
+        "# 术语表\n\n"
+        "| 标准写法 | 允许别名 | 禁用写法 | 首次出现 | 来源 |\n"
+        "|---|---|---|---|---|\n"
+        "| 五维鉴别框架 | 五维框架 | 五维诊断 | ch_01 | 教材自拟 |\n"
+        "| 新城疫 | 鸡新城疫 | ND | ch_01 | WOAH |\n",
+        encoding="utf-8")
+    term_new = d / "term-new.md"
+    term_new.write_text(term_old.read_text(encoding="utf-8"), encoding="utf-8")
+    term_root = d / "term-work"
+    shutil.copytree(REPO / "tests" / "fixtures" / "chapter_deps",
+                    term_root / "章节")
+
     return {"design": str(d / "chapter_design.md"),
             "retrieval": str(rd),
-            "draft": str(d / "draft.md")}
+            "draft": str(d / "draft.md"),
+            "access_draft": str(d / "access_draft.md"),
+            "patch": str(d / "patch.md"),
+            "term_old": str(term_old),
+            "term_new": str(term_new),
+            "term_root": str(term_root)}
 
 
 _GATE_FIX = _build_gate_fixtures()
@@ -137,6 +184,18 @@ STEPS = [
                "--retrieval-dir", _GATE_FIX["retrieval"]]),
     ("门禁3.3", [sys.executable, "scripts/check_gate_produce.py",
                  "--draft", _GATE_FIX["draft"]]),
+    # C-03（v2.22.0 三新门禁）：此前仅 pytest 覆盖，CI / run_all / stt 三条
+    # 生产链路 0 命中——本仓记载过的「脚本存在≠生效」老病一次复发三处。
+    # 本入口只做正向冒烟；负向（rc=1 内容不合规 / rc=2 判据未执行 + 判据 id
+    # 与诊断串断言）由 CI 对应 step 与各自 pytest 双向兜底。
+    ("引用访问状态", [sys.executable, "scripts/check_access_status.py",
+                 "--draft", _GATE_FIX["access_draft"]]),
+    ("门禁3.6 patch", [sys.executable, "scripts/check_patch.py",
+                 "--patch", _GATE_FIX["patch"], "--writer", "subject-writer"]),
+    ("术语表变更", [sys.executable, "scripts/term_table_diff.py",
+                "--old", _GATE_FIX["term_old"], "--new", _GATE_FIX["term_new"],
+                "--work-root", _GATE_FIX["term_root"],
+                "--writer", "smart-textbook-team-team-lead"]),
     ("静态契约", [sys.executable, "tests/test_smart_textbook_team.py"]),
 ]
 

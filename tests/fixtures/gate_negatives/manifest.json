@@ -5,7 +5,10 @@
     "tests/test_read_endpoints.py",
     "tests/test_stt_exit_code_merge.py",
     "tests/test_cross_chapter_failclosed.py",
-    "tests/test_rubric_ssot_failclosed.py"
+    "tests/test_rubric_ssot_failclosed.py",
+    "tests/test_access_status.py",
+    "tests/test_patch_gate.py",
+    "tests/test_term_table_diff.py"
   ],
   "fixtures": [
     {
@@ -888,6 +891,864 @@
         ],
         "expect": {
           "reason_nonempty": false
+        }
+      }
+    },
+    {
+      "id": "access_as0_no_tag",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_access_status",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "0 条 A 级标注：判据不成立，不得 100% 合格",
+      "marker": "判据不成立",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "AS-0"
+        }
+      }
+    },
+    {
+      "id": "access_as1_a4_upgraded_to_a1",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_access_status",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "正文 A4 升报 A1 而溯源表仍 A4（V-6）",
+      "marker": "A4 升报 A1",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "AS-1"
+        }
+      }
+    },
+    {
+      "id": "access_as2_registry_missing",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_access_status",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "A4 未进书末受限文献清单（V-7）",
+      "marker": "未进受限文献清单",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "AS-2"
+        }
+      }
+    },
+    {
+      "id": "access_as2_signature_blank",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_access_status",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "受限清单缺人工签字（V-7）",
+      "marker": "缺字段",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "AS-2"
+        }
+      }
+    },
+    {
+      "id": "access_as3_tool_unavailable_as_a4",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_access_status",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "工具未配置却伪装成枚举内受限 A4（V-8）",
+      "marker": "须判 A5",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "AS-3"
+        }
+      }
+    },
+    {
+      "id": "access_as3_a5_blocking",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_access_status",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "工具未配置必须 A5 且阻塞（V-8）",
+      "marker": "A5 阻塞",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "AS-3"
+        }
+      }
+    },
+    {
+      "id": "access_as4_a4_numeric",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_access_status",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "A4 承载数据断言，数值未核（V-9）",
+      "marker": "数值未核",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "AS-4"
+        }
+      }
+    },
+    {
+      "id": "access_missing_trace",
+      "expect": "red",
+      "rc": 2,
+      "predicate": "check_access_status",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "溯源表小节缺失：判据未执行",
+      "marker": "判据未执行",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": false,
+          "exit": 2,
+          "error_contains": "溯源表"
+        }
+      }
+    },
+    {
+      "id": "access_valid_a4_paywall",
+      "expect": "green",
+      "rc": 0,
+      "predicate": "check_access_status",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "A4 付费墙且三处一致：合法宽松形态",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": true,
+          "exit": 0
+        }
+      }
+    },
+    {
+      "id": "patch_p31_oversize",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_patch",
+      "args": [
+        "--patch",
+        "@FIXTURE@/patch.md",
+        "--writer",
+        "subject-writer",
+        "--max-bytes",
+        "10"
+      ],
+      "note": "patch 体积超过 --max-bytes",
+      "marker": "P3.6-1",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/patch.md",
+          "subject-writer",
+          10
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "P3.6-1"
+        }
+      }
+    },
+    {
+      "id": "patch_p32_tag_change",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_patch",
+      "args": [
+        "--patch",
+        "@FIXTURE@/patch.md",
+        "--writer",
+        "subject-writer"
+      ],
+      "note": "微改提案新增数据标签：升级重写（V-2）",
+      "marker": "标签变更",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/patch.md",
+          "subject-writer"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "P3.6-2"
+        }
+      }
+    },
+    {
+      "id": "patch_p32_untagged_numeric",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_patch",
+      "args": [
+        "--patch",
+        "@FIXTURE@/patch.md",
+        "--writer",
+        "subject-writer"
+      ],
+      "note": "微改提案新增无标签数值句（V-3）",
+      "marker": "无标签数值",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/patch.md",
+          "subject-writer"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "P3.6-2"
+        }
+      }
+    },
+    {
+      "id": "patch_p33_fig_number",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_patch",
+      "args": [
+        "--patch",
+        "@FIXTURE@/patch.md",
+        "--writer",
+        "subject-writer"
+      ],
+      "note": "图位编号变更：微改越界",
+      "marker": "编号变更",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/patch.md",
+          "subject-writer"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "P3.6-3"
+        }
+      }
+    },
+    {
+      "id": "patch_p34_forbidden_term",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_patch",
+      "args": [
+        "--patch",
+        "@FIXTURE@/patch.md",
+        "--writer",
+        "subject-writer",
+        "--term-table",
+        "@FIXTURE@/terms.md"
+      ],
+      "note": "微改引入术语表禁用写法",
+      "marker": "禁用写法",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/patch.md",
+          "subject-writer",
+          4096,
+          "@FIXTURE@/terms.md"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "P3.6-4"
+        }
+      }
+    },
+    {
+      "id": "patch_p34_std_change",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_patch",
+      "args": [
+        "--patch",
+        "@FIXTURE@/patch.md",
+        "--writer",
+        "subject-writer",
+        "--term-table",
+        "@FIXTURE@/terms.md"
+      ],
+      "note": "微改删除术语表标准写法",
+      "marker": "标准写法变更",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/patch.md",
+          "subject-writer",
+          4096,
+          "@FIXTURE@/terms.md"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "P3.6-4"
+        }
+      }
+    },
+    {
+      "id": "patch_p35_non_owner",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_patch",
+      "args": [
+        "--patch",
+        "@FIXTURE@/patch.md",
+        "--writer",
+        "quality-examiner"
+      ],
+      "note": "非 patches/** 归属者写入（V-5）",
+      "marker": "越界",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/patch.md",
+          "quality-examiner"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "P3.6-5"
+        }
+      }
+    },
+    {
+      "id": "patch_missing",
+      "expect": "red",
+      "rc": 2,
+      "predicate": "check_patch",
+      "args": [
+        "--patch",
+        "@FIXTURE@/nope.md",
+        "--writer",
+        "subject-writer"
+      ],
+      "note": "patch 不存在：判据未执行",
+      "marker": "patch 不存在",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/nope.md",
+          "subject-writer"
+        ],
+        "expect": {
+          "ok": false,
+          "exit": 2,
+          "error_contains": "patch 不存在"
+        }
+      }
+    },
+    {
+      "id": "patch_valid_clean",
+      "expect": "green",
+      "rc": 0,
+      "predicate": "check_patch",
+      "args": [
+        "--patch",
+        "@FIXTURE@/patch.md",
+        "--writer",
+        "subject-writer"
+      ],
+      "note": "纯文字微改 + 归属者写入：合法宽松形态",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/patch.md",
+          "subject-writer"
+        ],
+        "expect": {
+          "ok": true,
+          "exit": 0
+        }
+      }
+    },
+    {
+      "id": "term_tt1_non_owner",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "term_table_diff",
+      "args": [
+        "--old",
+        "@FIXTURE@/old.md",
+        "--new",
+        "@FIXTURE@/new.md",
+        "--work-root",
+        "@FIXTURE@",
+        "--writer",
+        "subject-writer"
+      ],
+      "note": "非主理人写术语表（V-15）",
+      "marker": "越界",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/old.md",
+          "@FIXTURE@/new.md",
+          "@FIXTURE@",
+          "subject-writer"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "TT-1"
+        }
+      }
+    },
+    {
+      "id": "term_tt2_definitional_no_signoff",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "term_table_diff",
+      "args": [
+        "--old",
+        "@FIXTURE@/old.md",
+        "--new",
+        "@FIXTURE@/new.md",
+        "--work-root",
+        "@FIXTURE@",
+        "--writer",
+        "smart-textbook-team-team-lead"
+      ],
+      "note": "标准写法改名属定义性红道，缺签字不得合入（C-4）",
+      "marker": "缺人工签字",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/old.md",
+          "@FIXTURE@/new.md",
+          "@FIXTURE@",
+          "smart-textbook-team-team-lead"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "TT-2"
+        }
+      }
+    },
+    {
+      "id": "term_tt2_std_plus_alias_change",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "term_table_diff",
+      "args": [
+        "--old",
+        "@FIXTURE@/old.md",
+        "--new",
+        "@FIXTURE@/new.md",
+        "--work-root",
+        "@FIXTURE@",
+        "--writer",
+        "smart-textbook-team-team-lead"
+      ],
+      "note": "标准写法改名与别名变更同现仍按定义性红道判",
+      "marker": "缺人工签字",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/old.md",
+          "@FIXTURE@/new.md",
+          "@FIXTURE@",
+          "smart-textbook-team-team-lead"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "TT-2"
+        }
+      }
+    },
+    {
+      "id": "term_missing_old",
+      "expect": "red",
+      "rc": 2,
+      "predicate": "term_table_diff",
+      "args": [
+        "--old",
+        "@FIXTURE@/nope.md",
+        "--new",
+        "@FIXTURE@/new.md",
+        "--work-root",
+        "@FIXTURE@",
+        "--writer",
+        "smart-textbook-team-team-lead"
+      ],
+      "note": "旧术语表不存在：判据未执行",
+      "marker": "旧术语表不存在",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/nope.md",
+          "@FIXTURE@/new.md",
+          "@FIXTURE@",
+          "smart-textbook-team-team-lead"
+        ],
+        "expect": {
+          "ok": false,
+          "exit": 2,
+          "error_contains": "旧术语表不存在"
+        }
+      }
+    },
+    {
+      "id": "term_missing_new",
+      "expect": "red",
+      "rc": 2,
+      "predicate": "term_table_diff",
+      "args": [
+        "--old",
+        "@FIXTURE@/old.md",
+        "--new",
+        "@FIXTURE@/nope.md",
+        "--work-root",
+        "@FIXTURE@",
+        "--writer",
+        "smart-textbook-team-team-lead"
+      ],
+      "note": "新术语表不存在：判据未执行",
+      "marker": "新术语表不存在",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/old.md",
+          "@FIXTURE@/nope.md",
+          "@FIXTURE@",
+          "smart-textbook-team-team-lead"
+        ],
+        "expect": {
+          "ok": false,
+          "exit": 2,
+          "error_contains": "新术语表不存在"
+        }
+      }
+    },
+    {
+      "id": "term_empty_table",
+      "expect": "red",
+      "rc": 2,
+      "predicate": "term_table_diff",
+      "args": [
+        "--old",
+        "@FIXTURE@/old.md",
+        "--new",
+        "@FIXTURE@/new.md",
+        "--work-root",
+        "@FIXTURE@",
+        "--writer",
+        "smart-textbook-team-team-lead"
+      ],
+      "note": "术语表无有效表格：判据未执行，不得当空变更放行",
+      "marker": "判据未执行",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/old.md",
+          "@FIXTURE@/new.md",
+          "@FIXTURE@",
+          "smart-textbook-team-team-lead"
+        ],
+        "expect": {
+          "ok": false,
+          "exit": 2,
+          "error_contains": "术语表无有效"
+        }
+      }
+    },
+    {
+      "id": "term_too_few_chapters",
+      "expect": "red",
+      "rc": 2,
+      "predicate": "term_table_diff",
+      "args": [
+        "--old",
+        "@FIXTURE@/old.md",
+        "--new",
+        "@FIXTURE@/new.md",
+        "--work-root",
+        "@FIXTURE@",
+        "--writer",
+        "smart-textbook-team-team-lead"
+      ],
+      "note": "有效章节 <2：依赖图判据未执行不得放行",
+      "marker": "依赖图判据未执行",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/old.md",
+          "@FIXTURE@/new.md",
+          "@FIXTURE@",
+          "smart-textbook-team-team-lead"
+        ],
+        "expect": {
+          "ok": false,
+          "exit": 2,
+          "error_contains": "有效章节"
+        }
+      }
+    },
+    {
+      "id": "term_bad_utf8",
+      "expect": "red",
+      "rc": 2,
+      "predicate": "term_table_diff",
+      "args": [
+        "--old",
+        "@FIXTURE@/old.md",
+        "--new",
+        "@FIXTURE@/new.md",
+        "--work-root",
+        "@FIXTURE@",
+        "--writer",
+        "smart-textbook-team-team-lead"
+      ],
+      "note": "旧术语表坏 UTF-8：判据未执行（读端三态）",
+      "marker": "[term_table_diff] 输入读取失败（判据未执行）",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/old.bad",
+          "@FIXTURE@/new.md",
+          "@FIXTURE@",
+          "smart-textbook-team-team-lead"
+        ],
+        "expect": {
+          "raises": "ReadError"
+        }
+      },
+      "materialize": {
+        "source": "old.bad",
+        "target": "old.md"
+      }
+    },
+    {
+      "id": "term_valid_no_change",
+      "expect": "green",
+      "rc": 0,
+      "predicate": "term_table_diff",
+      "args": [
+        "--old",
+        "@FIXTURE@/old.md",
+        "--new",
+        "@FIXTURE@/new.md",
+        "--work-root",
+        "@FIXTURE@",
+        "--writer",
+        "smart-textbook-team-team-lead"
+      ],
+      "note": "术语表无变更：合法宽松形态",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/old.md",
+          "@FIXTURE@/new.md",
+          "@FIXTURE@",
+          "smart-textbook-team-team-lead"
+        ],
+        "expect": {
+          "ok": true,
+          "exit": 0
+        }
+      }
+    },
+    {
+      "id": "term_valid_expressive",
+      "expect": "green",
+      "rc": 0,
+      "predicate": "term_table_diff",
+      "args": [
+        "--old",
+        "@FIXTURE@/old.md",
+        "--new",
+        "@FIXTURE@/new.md",
+        "--work-root",
+        "@FIXTURE@",
+        "--writer",
+        "smart-textbook-team-team-lead"
+      ],
+      "note": "仅别名变更：表述性黄道宽松形态",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/old.md",
+          "@FIXTURE@/new.md",
+          "@FIXTURE@",
+          "smart-textbook-team-team-lead"
+        ],
+        "expect": {
+          "ok": true,
+          "exit": 0
+        }
+      }
+    },
+    {
+      "id": "access_as3_unknown_reason",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_access_status",
+      "args": [
+        "--draft",
+        "@FIXTURE@/draft.md"
+      ],
+      "note": "受限原因不在 SSOT 枚举表却标 A4（V-8）",
+      "marker": "不在 SSOT 枚举表",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/draft.md"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "AS-3"
+        }
+      }
+    },
+    {
+      "id": "patch_p35_instance_non_owner",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "check_patch",
+      "args": [
+        "--patch",
+        "@FIXTURE@/patch.md",
+        "--writer",
+        "quality-examiner-1"
+      ],
+      "note": "实例 ID 归一后仍非归属者：越界写入",
+      "marker": "越界",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/patch.md",
+          "quality-examiner-1"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "P3.6-5"
+        }
+      }
+    },
+    {
+      "id": "term_tt1_non_owner_instance",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "term_table_diff",
+      "args": [
+        "--old",
+        "@FIXTURE@/old.md",
+        "--new",
+        "@FIXTURE@/new.md",
+        "--work-root",
+        "@FIXTURE@",
+        "--writer",
+        "subject-writer-1"
+      ],
+      "note": "实例 ID 归一后仍非术语表归属者（V-15）",
+      "marker": "越界",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/old.md",
+          "@FIXTURE@/new.md",
+          "@FIXTURE@",
+          "subject-writer-1"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "TT-1"
+        }
+      }
+    },
+    {
+      "id": "term_tt2_deleted_std",
+      "expect": "red",
+      "rc": 1,
+      "predicate": "term_table_diff",
+      "args": [
+        "--old",
+        "@FIXTURE@/old.md",
+        "--new",
+        "@FIXTURE@/new.md",
+        "--work-root",
+        "@FIXTURE@",
+        "--writer",
+        "smart-textbook-team-team-lead"
+      ],
+      "note": "删除标准写法属定义性红道，缺签字不得合入",
+      "marker": "缺人工签字",
+      "probe": {
+        "name": "check",
+        "args": [
+          "@FIXTURE@/old.md",
+          "@FIXTURE@/new.md",
+          "@FIXTURE@",
+          "smart-textbook-team-team-lead"
+        ],
+        "expect": {
+          "ok": false,
+          "fail_id": "TT-2"
         }
       }
     }

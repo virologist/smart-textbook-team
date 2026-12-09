@@ -145,7 +145,7 @@ def test_d7_catches_unknown_task_type_key(sandbox_pkg):
 def test_d8_catches_stale_ci_step_count(sandbox_pkg):
     """D8 负向例（8a）：把真值步数改成「CI 23 步」必须被拦（不写死具体真值，
     真值随 workflow 演进：v2.20.1 时 30 步，v2.20.3 加 pyflakes 门禁后 31 步，
-    v2.20.9 接入门禁 1/2/3.3 三步后 34 步）。
+    v2.20.9 接入门禁 1/2/3.3 三步后 34 步；C-03 接入三个新门禁后 37 步）。
 
     ★负样本用的是**真实历史病灶形态**：`references/decision-lanes.md:46`
     的原话「CI 23 步全绿」（v2.11.0 引入，真值 30 步；★该处已于 v2.20.1
@@ -169,35 +169,35 @@ def test_d8_catches_stale_ci_step_count(sandbox_pkg):
 
 
 def test_d8_catches_stale_local_gate_count(sandbox_pkg):
-    """D8 负向例（8b）：把「本地机械门禁 13 条」改成「本地机械门禁 14 条」必须被拦。
+    """D8 负向例（8b）：把「本地机械门禁 16 条」改成「本地机械门禁 17 条」必须被拦。
 
     ★SSOT 口径 = `len(STEPS) - 1`（与 run_all.py 的运行时 print 同源）。
-    负样本刻意用**+1**（14）而非别的数——因为 14 = `len(STEPS)` 本身
-    （v2.20.9 接入门禁 1/2/3.3 后 STEPS 为 14 项，机械门禁 13 条），
-    是最容易因口径没对齐而**误报红**的那个值：若 D8 取 `len(STEPS)`，
-    则真实值 13 会被判红、「14 条」反而被当成正确 ⇒ 本用例正好卡住
-    「口径未对齐」这个缺陷（它会表现为 D8 对真实包报红）。
-    ⚠️ 新增/删除 run_all STEPS 后必须同步本文件的 13/14 两个值。
+    负样本刻意用**+1**（17）而非别的数——因为 17 = `len(STEPS)` 本身
+    （v2.20.9 后 STEPS 14 项/机械 13 条；C-03 接入三新门禁后 STEPS 为 17 项，
+    机械门禁 16 条），是最容易因口径没对齐而**误报红**的那个值：若 D8 取
+    `len(STEPS)`，则真实值 16 会被判红、「17 条」反而被当成正确 ⇒ 本用例
+    正好卡住「口径未对齐」这个缺陷（它会表现为 D8 对真实包报红）。
+    ⚠️ 新增/删除 run_all STEPS 后必须同步本文件的 16/17 两个值。
     """
     p = sandbox_pkg / "references" / "decision-lanes.md"
     t = p.read_text(encoding="utf-8")
-    p.write_text(t + "\n本地机械门禁 14 条全绿\n", encoding="utf-8")
+    p.write_text(t + "\n本地机械门禁 17 条全绿\n", encoding="utf-8")
 
     failed, items = _run_gate(sandbox_pkg)
     assert "D8" in failed, "D8 未拦截陈旧的本地门禁条数声明（判据恒真）"
     detail = _detail(items, "D8")
-    assert "14" in detail and "条" in detail, f"D8 报错信息未点出 14 条：{detail}"
+    assert "17" in detail and "条" in detail, f"D8 报错信息未点出 17 条：{detail}"
 
 
 def test_d8_accepts_correct_counts(sandbox_pkg):
     """D8 正向例：与 SSOT 一致的计数声明**不得**被拦（防误伤）。
 
-    ⚠️ 两个数字都是**实测 SSOT 的当前值**（CI step 34 / 本地机械门禁 13），
+    ⚠️ 两个数字都是**实测 SSOT 的当前值**（CI step 37 / 本地机械门禁 16），
     随 workflow 与 run_all STEPS 演进须同步，否则本用例会把「正确」判成错误。
     """
     p = sandbox_pkg / "references" / "decision-lanes.md"
     t = p.read_text(encoding="utf-8")
-    p.write_text(t + "\nCI 34 步全绿\n本地机械门禁 13 条全绿\n", encoding="utf-8")
+    p.write_text(t + "\nCI 37 步全绿\n本地机械门禁 16 条全绿\n", encoding="utf-8")
 
     failed, _items = _run_gate(sandbox_pkg)
     assert "D8" not in failed, "D8 误伤了与 SSOT 一致的正确声明"

@@ -11,9 +11,12 @@ stt.py — 智能教材编写天团 统一 CLI 入口（改造批次，2026-11-1
   stt env                          打印解析到的包根与关键路径（诊断用）
   stt gate  --phase <P> ...        按相位调用对应门禁脚本
                                    支持：design / retrieve / produce /
-                                         proofread / cross / consistency
+                                         proofread / cross / consistency / governance
                                    produce 相位含**两条**判据：门禁 3.2（净字数 ±5%）
                                    + 门禁 3.3（角色团声明完整），串联执行不短路
+                                   governance 是**CLI 门禁组**而非 13 态流水线新增相位
+                                   （W6「不新增相位」纪律不变）：引用访问状态 / 门禁 3.6
+                                   patch 边界 / 术语表变更影响面三条判据串联不短路
   stt spawn --member <id> ...      封装 assemble_spawn_prompt.py（成员人设注入）
   stt net-words --target <n> <f>   封装 count_net_words.py（门禁 3.2）
   stt verify [--root <pkg>]        跑 4 项静态一致性检查（doc/phase/frontmatter/红道登记）
@@ -30,6 +33,10 @@ stt.py — 智能教材编写天团 统一 CLI 入口（改造批次，2026-11-1
   python3 scripts/stt.py gate --phase design --work-root "$WORK_ROOT" --chapter ch01
   python3 scripts/stt.py gate --phase produce --target 12000 --file 章节/ch01/draft.md
   python3 scripts/stt.py gate --phase proofread --work-root "$WORK_ROOT" --chapter ch01 --strict
+  python3 scripts/stt.py gate --phase governance --access-draft 章节/ch01/draft.md \\
+      --patch 章节/ch01/patches/p1.md --writer subject-writer \\
+      --old 学科标准/术语表.old.md --new 学科标准/术语表.md \\
+      --work-root "$WORK_ROOT" --term-writer smart-textbook-team-team-lead
   python3 scripts/stt.py spawn --member subject-writer --task-id ch01-PRODUCE-R1 \
       --task-file 章节/ch01/task_pkg.md --run-dir 运行态/.harness-runs/ch01-PRODUCE-R1 --check-task-package
   python3 scripts/stt.py verify --root .
@@ -107,6 +114,8 @@ def _chapter_dir(work_root: str, chapter: str) -> str:
 # proofread→ check_manuscript.py     （门禁 4：书稿交付校验 --strict）
 # cross    → check_cross_chapter.py  （跨章 6 项）
 # consistency → 静态契约 + 相位 + skill frontmatter + 红道登记（聚合）
+# governance → check_access_status.py + check_patch.py + term_table_diff.py
+#              （C-03 三新门禁 CLI 组，三条串联执行、不短路；非流水线新增相位）
 
 
 def cmd_env(args: argparse.Namespace) -> int:
@@ -120,6 +129,10 @@ def cmd_env(args: argparse.Namespace) -> int:
     # 而不是等到 gate --phase produce 拿到 rc=3 才发现（诊断提前一步）
     print(f"check_gate_produce   : {'存在' if os.path.isfile(_script('check_gate_produce.py')) else '缺失'}")
     print(f"check_redlane_registry: {'存在' if os.path.isfile(_script('check_redlane_registry.py')) else '缺失'}")
+    # C-03：三新门禁此前只在 pytest 出现；安装态裁剪时也要能在此先看见「缺失」
+    for name in ("check_access_status.py", "check_patch.py", "term_table_diff.py"):
+        print(f"{name.replace('.py', ''):24s}: "
+              f"{'存在' if os.path.isfile(_script(name)) else '缺失'}")
     return 0
 
 
@@ -208,7 +221,51 @@ def cmd_gate(args: argparse.Namespace) -> int:
     if phase == "consistency":
         return _run_consistency(args.root or ".")
 
-    sys.stderr.write(f"[gate] 未知相位：{phase}（支持 design/retrieve/produce/proofread/cross/consistency）\n")
+    if phase == "governance":
+        # C-03：三新门禁此前只在 pytest 出现，生产 CLI 零执行点。此处按
+        # produce 的 3.2+3.3 范式串联：先 _run 存 c 再 _merge_rc 合并，
+        # 前一条红了右侧仍执行（NEW-03 教训：禁止 `rc = rc or _run(...)` 短路）。
+        required = (
+            ("--access-draft", args.access_draft),
+            ("--patch", args.patch),
+            ("--writer", args.writer),
+            ("--old", args.old),
+            ("--new", args.new),
+            ("--work-root", args.work_root),
+            ("--term-writer", args.term_writer),
+        )
+        missing = [flag for flag, value in required if not value]
+        if missing:
+            sys.stderr.write(
+                f"[gate:governance] 需要 {' '.join(missing)}（输入缺失不得当成门禁通过）\n")
+            return 2
+        access_args = ["--draft", args.access_draft]
+        if args.restricted_list:
+            access_args += ["--restricted-list", args.restricted_list]
+        patch_args = ["--patch", args.patch, "--writer", args.writer]
+        if args.term_table:
+            patch_args += ["--term-table", args.term_table]
+        if args.max_bytes is not None:
+            patch_args += ["--max-bytes", str(args.max_bytes)]
+        term_args = ["--old", args.old, "--new", args.new,
+                     "--work-root", args.work_root, "--writer", args.term_writer]
+        if args.signoff:
+            term_args += ["--signoff", args.signoff]
+        rc = 0
+        print("\n=== check_access_status.py（引用访问状态 AS-0～AS-4）===")
+        c = _run("check_access_status.py", access_args)
+        rc = _merge_rc(rc, c)
+        print("\n=== check_patch.py（门禁 3.6 patch 边界 P3.6-1～5）===")
+        c = _run("check_patch.py", patch_args)
+        rc = _merge_rc(rc, c)
+        print("\n=== term_table_diff.py（术语表变更影响面 TT-1～TT-4）===")
+        c = _run("term_table_diff.py", term_args)
+        rc = _merge_rc(rc, c)
+        return rc
+
+    sys.stderr.write(
+        f"[gate] 未知相位：{phase}"
+        "（支持 design/retrieve/produce/proofread/cross/consistency/governance）\n")
     return 2
 
 
@@ -239,7 +296,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("env", help="打印解析到的包根与关键路径").set_defaults(func=cmd_env)
 
     g = sub.add_parser("gate", help="按相位调用对应门禁脚本")
-    g.add_argument("--phase", required=True, help="design/retrieve/produce/proofread/cross/consistency")
+    g.add_argument("--phase", required=True,
+                   help="design/retrieve/produce/proofread/cross/consistency/governance")
     g.add_argument("--work-root", help="WORK_ROOT 工作根目录")
     g.add_argument("--chapter", help="章节号，如 ch01")
     g.add_argument("--target", type=int, help="produce 门禁的目标净字数")
@@ -250,6 +308,18 @@ def build_parser() -> argparse.ArgumentParser:
                    help="关闭默认严格模式，仅报告不阻塞（调试用）")
     g.add_argument("--affected-from", help="cross 相位修订起始章；缺省回退 --chapter")
     g.add_argument("--root", help="consistency 的包根（默认 .）")
+    # governance 门禁组（C-03）：三新门禁必填输入 + 可选增强；与 produce 的
+    # --file/--target 分离，避免两个相位对同一 flag 赋予不同语义。
+    g.add_argument("--access-draft", help="governance：引用访问状态门禁的 draft.md")
+    g.add_argument("--restricted-list", help="governance：可选的书末受限文献清单")
+    g.add_argument("--patch", help="governance：门禁 3.6 的 patch 文件路径")
+    g.add_argument("--writer", help="governance：patch 写者成员 ID（patches/** 归属判定）")
+    g.add_argument("--term-table", help="governance：可选的 patch 术语表（给了才判 P3.6-4）")
+    g.add_argument("--max-bytes", type=int, help="governance：patch 体积上限（默认 4096）")
+    g.add_argument("--old", help="governance：旧术语表路径")
+    g.add_argument("--new", help="governance：新术语表路径")
+    g.add_argument("--term-writer", help="governance：术语表写者（TT-1 须为 team-lead）")
+    g.add_argument("--signoff", help="governance：定义性红道的人工签字")
     g.set_defaults(func=cmd_gate)
 
     s = sub.add_parser("spawn", help="封装 assemble_spawn_prompt.py（成员人设注入）")
