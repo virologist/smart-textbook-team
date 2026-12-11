@@ -334,3 +334,41 @@ class TestCountNetWordsIntegration:
         body = count_net_words._INLINE_TAG.sub('', REAL_LIKE)
         assert '[实：PMID:123]' not in body
         assert '[待核实·reason=x]' not in body
+
+
+class TestCompatAliasSameObject:
+    """★v2.23.0：`check_manuscript._has_retrievable_anchor` 必须是**同对象别名**。
+
+    背景：CI 的「门禁4负向实验（4.12d std-skill 第④锚正负双向）」step 直接
+    断言 `cm._has_retrievable_anchor(...)`。P0-1 把该判定上移 SSOT 后，
+    `check_manuscript` 侧改为同对象别名（见其模块注释）。
+    本测试守住三条：
+      ① 别名存在（CI 不会 AttributeError）；
+      ② 别名 **is** SSOT 函数（没有第二份实现 ⇒ 无双 SSOT 漂移）；
+      ③ 行为与上移前一致（std-skill 第④锚正负双向 + ①②③ 三形态回归）。
+    """
+
+    def test_alias_exists(self):
+        import check_manuscript as cm
+        assert hasattr(cm, '_has_retrievable_anchor'), \
+            'CI 的 4.12d 负向实验会 AttributeError'
+
+    def test_alias_is_same_object(self):
+        import check_manuscript as cm
+        import _label_syntax as ls
+        assert cm._has_retrievable_anchor is ls.has_retrievable_anchor, \
+            '出现了第二份实现（双 SSOT 漂移）'
+        assert cm.has_retrievable_anchor is ls.has_retrievable_anchor
+
+    def test_alias_behavior_matches_ci_step(self):
+        """与 CI step 断言同口径：第④锚正负双向 + ①②③ 三形态回归。"""
+        import check_manuscript as cm
+        f = cm._has_retrievable_anchor
+        for s in ('[实]（std-skill:出版社规范:交稿格式）',
+                  '[实]（std-skill:gb:图表规范#表2）'):
+            assert f(s), f'④锚应认: {s}'
+        for s in ('[实]（std-skill::条目）', '[实]（std-skill:名）', '裸 [实]'):
+            assert not f(s), f'④残缺应拒: {s}'
+        assert f('[实]（本地:a.md#L3）')
+        assert not f('[实]（本地:a.md）')
+        assert f('[实]（ima:kb1:doc）')

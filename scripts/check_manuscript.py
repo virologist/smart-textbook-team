@@ -54,10 +54,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # ★P0-1（2026-12-11）：数据标签语法 SSOT——所有标签识别统一走这里，
 #   杜绝「四套正则各自定义什么算标签」导致的漏检与假阳性。
 # ★P0-1 补齐：可检索锚判定也上移到 SSOT（锚作用域 = 标签载荷 ∪ 后随窗口），
-#   原私有副本 `_has_retrievable_anchor` 已删除——同一概念只允许一份定义。
+#   原私有副本的实现已删除——同一概念只允许一份定义。
 from _label_syntax import (  # noqa: E402 — scripts 同目录
     iter_body_labels, split_body_and_meta, RE_SOURCE_ANCHOR, RE_OBSIDIAN, RE_LOCAL_FILE, RE_IMA, is_anchored_label, extract_anchor_identifiers,
+    has_retrievable_anchor,
 )
+
+# ★v2.23.0 兼容别名（**指向同一函数对象，不是第二份实现**）。
+#
+# 为什么保留：CI 的「门禁4负向实验（4.12d std-skill 第④锚正负双向）」step
+# 直接断言 `cm._has_retrievable_anchor(...)`。P0-1 删除该私有实现后，
+# 该 step 报 `AttributeError: module 'cm' has no attribute '_has_retrievable_anchor'`。
+# 而修改 `.github/workflows/` 需要 GitHub Token 的 `workflow` scope（当前
+# OAuth App 仅有 gist/read:org/repo）⇒ 无法在代码侧修 CI。
+#
+# ⇒ 用**同对象别名**兼顾两边：
+#   · CI 旧引用可用（属性存在、行为与上移前完全一致）；
+#   · 「同一概念一份定义」不被破坏——`_has_retrievable_anchor is
+#     has_retrievable_anchor` 恒为 True，没有第二份实现；
+#   · 防「悄悄自造第二份副本」由 tests/test_label_syntax.py 的同一性断言守护
+#     （见 `test_alias_is_same_object`）。
+_has_retrievable_anchor = has_retrievable_anchor
 
 try:
     from count_net_words import count_net_words  # 复用既有 SSOT，禁止自行重算
