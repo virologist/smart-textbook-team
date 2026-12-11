@@ -59,6 +59,18 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 PKG_ROOT = SCRIPT_DIR.parent
 
+# ★CI 实测修复（v2.23.0）：把 scripts/ 注入 sys.path。
+#
+# 病灶：`routing-scale-consistency` 组件内 `from trace_schema import ...`
+# （SSOT 的量纲归一函数）依赖 `scripts/` 在 sys.path 上。
+# 本地跑 pytest 时因收集路径巧合能过，但 CI 严格环境下
+# `tests/test_protocol_eval.py` import 本模块后调用该组件 ⇒
+#   ModuleNotFoundError: No module named 'trace_schema'
+#   ⇒ 4 个 PE-RS-* 用例全部「评测执行异常」⇒ 门禁红。
+# 注入位置必须在组件函数被调用之前（模块导入期），故放此处。
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
 # 默认门槛——与 router eval 同门槛（复诊 §3.2 R1「门禁接入」）
 DEFAULT_THRESHOLD = 0.80
 
