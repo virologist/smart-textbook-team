@@ -1,7 +1,7 @@
 {
-  "version": "1.1.0",
-  "updated": "2026-11-16",
-  "note": "成员产物契约 SSOT（M2 部分落盘判据 + §3.3.2 数据传递协议的具体化）。编排者 spawn 前注入本契约，收件时用 scripts/contract_check.py 比对 must_produce —— 缺项判 PARTIAL，不静默当合格。v1.1.0（v2.17.0）：新增 learner-advocate / standards-alignment / assessment-designer 三条可选增强契约（常驻成员，主理人按场景 spawn，不改 13 态强制门禁链）。",
+  "version": "1.3.0",
+  "updated": "2026-12-11",
+  "note": "成员产物契约 SSOT（M2 部分落盘判据 + §3.3.2 数据传递协议的具体化）。编排者 spawn 前注入本契约，收件时用 scripts/contract_check.py 比对 must_produce —— 缺项判 PARTIAL，不静默当合格。v1.1.0（v2.17.0）：新增 learner-advocate / standards-alignment / assessment-designer 三条可选增强契约（常驻成员，主理人按场景 spawn，不改 13 态强制门禁链）。 v1.3.0（P1-4 2026-12-11）：全部成员增 silent_exit_detect_s=90（spawn 后 T+90s 查产物存在性，不存在即按 E1 处置，不等 timeout_budget_s）；quality-examiner 首轮 timeout_budget_s 1200→300（实测「15 分钟即静默」失败点远小于 1200s 空转）。派单模板侧的「开工三件套 + E1 重试模板」下沉在 shared-core/assemble_spawn_prompt.py 的 assemble() 尾部。",
   "placeholders": {
     "{ch}": "章节号，如 ch03",
     "{图号}": "图号，如 3-1",
@@ -14,6 +14,9 @@
       "must_produce": [
         "章节/{ch}/chapter_design.md"
       ],
+      "must_produce_patterns": [
+        "章节/{ch}/chapter_design_R*.md"
+      ],
       "must_not_write": [
         "章节/{ch}/draft.md",
         "章节/{ch}/sections/{节号}.md",
@@ -22,12 +25,16 @@
       "timeout_budget_s": 900,
       "max_retry": 3,
       "on_partial": "BLOCK",
-      "on_timeout": "TIMEOUT"
+      "on_timeout": "TIMEOUT",
+      "silent_exit_detect_s": 90
     },
     "literature-scout": {
       "role": "文献检索",
       "must_produce": [
         "知识库/retrieval/{ch}_{slug}.md"
+      ],
+      "must_produce_patterns": [
+        "知识库/retrieval/{ch}_*_R*.md"
       ],
       "must_not_write": [
         "章节/{ch}/draft.md",
@@ -36,12 +43,16 @@
       "timeout_budget_s": 900,
       "max_retry": 3,
       "on_partial": "BLOCK",
-      "on_timeout": "TIMEOUT"
+      "on_timeout": "TIMEOUT",
+      "silent_exit_detect_s": 90
     },
     "subject-writer": {
       "role": "章节撰写",
       "must_produce": [
         "章节/{ch}/draft.md"
+      ],
+      "must_produce_patterns": [
+        "章节/{ch}/draft_R*.md"
       ],
       "must_not_write": [
         "章节/{ch}/chapter_design.md",
@@ -57,7 +68,8 @@
         "write-patch": [
           "章节/{ch}/patches/{patch_id}.md"
         ]
-      }
+      },
+      "silent_exit_detect_s": 90
     },
     "quality-examiner": {
       "role": "质量审查",
@@ -68,16 +80,19 @@
         "章节/{ch}/review/proofread.md",
         "章节/{ch}/review/proofread_revisions.md"
       ],
+      "must_produce_patterns": [
+        "章节/{ch}/review/round*_report.md"
+      ],
       "must_not_write": [
         "章节/{ch}/draft.md",
         "章节/{ch}/sections/{节号}.md",
         "章节/{ch}/chapter_design.md"
       ],
-      "timeout_budget_s": 1200,
+      "timeout_budget_s": 300,
       "max_retry": 3,
       "on_partial": "BLOCK",
       "on_timeout": "TIMEOUT",
-      "note": "B1 补全（Q4）：must_produce 原只登记 round1，R2-R5 中途断轮的 PARTIAL 检测会漏 proofread 三件套。★G2+v2.10.1（H2 修正）：r5_score.json 与 sections/{节号}.verdict.md 从 must_produce 平铺清单移入 task_type_required 条件产物映射——常规核对（无 --task-type）跳过条件产物，防止「本轮没派 R5/节审」被误判缺项（临时目录实证：四件套齐备被判 PARTIAL 的假阳性）；派 review-proofread-score / review-style / review-score / review-section 时用 --task-type 激活对应必查清单（review-section 须配合 --section 展开占位符）。score_quality.py 无 --out 时默认双落盘（运行态 SSOT + 契约路径 r5_score.json）。 ★I-2（v2.10.2）：review_duties.R2_paragraph_spot_check 登记 R2 段级抽查义务（数值段 100%/定性段 30% 因果三段）——此前只是 pipeline §3.7 文字声明，无契约锚。",
+      "note": "B1 补全（Q4）：must_produce 原只登记 round1，R2-R5 中途断轮的 PARTIAL 检测会漏 proofread 三件套。★G2+v2.10.1（H2 修正）：r5_score.json 与 sections/{节号}.verdict.md 从 must_produce 平铺清单移入 task_type_required 条件产物映射——常规核对（无 --task-type）跳过条件产物，防止「本轮没派 R5/节审」被误判缺项（临时目录实证：四件套齐备被判 PARTIAL 的假阳性）；派 review-proofread-score / review-style / review-score / review-section 时用 --task-type 激活对应必查清单（review-section 须配合 --section 展开占位符）。score_quality.py 无 --out 时默认双落盘（运行态 SSOT + 契约路径 r5_score.json）。 ★I-2（v2.10.2）：review_duties.R2_paragraph_spot_check 登记 R2 段级抽查义务（数值段 100%/定性段 30% 因果三段）——此前只是 pipeline §3.7 文字声明，无契约锚。 ★P1-4（2026-12-11）：timeout_budget_s 由 1200 收紧为 300——实测「15 分钟即静默」的失败点（LE-20261015-05）远小于 1200s 空转；首轮无产物即走 E1 重试（远小于 1200s 的空转）。另增 silent_exit_detect_s=90：spawn 后 T+90s 查产物路径是否存在，不存在 ⇒ 立即按 E1 处置（不等到 timeout_budget_s）。",
       "task_type_required": {
         "review-proofread-score": [
           "章节/{ch}/review/proofread.md",
@@ -105,12 +120,16 @@
           "output": "R2 报告『段级抽查』节；blocking 计入既有 R2 blocking 流转（不另立通道）",
           "source": "skills/textbook-pipeline-workflow/SKILL.md §3.7（口径 SSOT）"
         }
-      }
+      },
+      "silent_exit_detect_s": 90
     },
     "visual-instructional-designer": {
       "role": "图表设计",
       "must_produce": [
         "章节/{ch}/figures/{图号}.md"
+      ],
+      "must_produce_patterns": [
+        "章节/{ch}/figures/*_R*.md"
       ],
       "must_not_write": [
         "章节/{ch}/draft.md",
@@ -120,12 +139,16 @@
       "timeout_budget_s": 900,
       "max_retry": 3,
       "on_partial": "BLOCK",
-      "on_timeout": "TIMEOUT"
+      "on_timeout": "TIMEOUT",
+      "silent_exit_detect_s": 90
     },
     "learner-advocate": {
       "role": "学习者视角审查",
       "must_produce": [
         "章节/{ch}/review/learner_verdict.md"
+      ],
+      "must_produce_patterns": [
+        "章节/{ch}/review/learner_verdict_R*.md"
       ],
       "must_not_write": [
         "章节/{ch}/draft.md",
@@ -136,12 +159,16 @@
       "max_retry": 3,
       "on_partial": "BLOCK",
       "on_timeout": "TIMEOUT",
-      "note": "v2.17.0 新增·可选增强（VERIFY 后、PROOFREAD 前的试读裁决）。幂等；audience 声明缺失 → NEED_INPUT 不猜画像。四维修法方向 ≤1 句，禁代写正文（审查者≠改写者）。"
+      "note": "v2.17.0 新增·可选增强（VERIFY 后、PROOFREAD 前的试读裁决）。幂等；audience 声明缺失 → NEED_INPUT 不猜画像。四维修法方向 ≤1 句，禁代写正文（审查者≠改写者）。",
+      "silent_exit_detect_s": 90
     },
     "standards-alignment": {
       "role": "课标对齐",
       "must_produce": [
         "章节/{ch}/standards_checklist.md"
+      ],
+      "must_produce_patterns": [
+        "章节/{ch}/standards_checklist_R*.md"
       ],
       "must_not_write": [
         "章节/{ch}/draft.md",
@@ -157,12 +184,16 @@
         "standards-audit": [
           "章节/{ch}/review/alignment_report.md"
         ]
-      }
+      },
+      "silent_exit_detect_s": 90
     },
     "assessment-designer": {
       "role": "习题与考核设计",
       "must_produce": [
         "章节/{ch}/assessment/bloom_map.md"
+      ],
+      "must_produce_patterns": [
+        "章节/{ch}/assessment/bloom_map_R*.md"
       ],
       "must_not_write": [
         "章节/{ch}/draft.md",
@@ -174,12 +205,18 @@
       "max_retry": 3,
       "on_partial": "BLOCK",
       "on_timeout": "TIMEOUT",
-      "note": "v2.17.0 新增·可选增强（填 writer 资源位题库占位）。★唯一非幂等成员：执行前必须查 assessment/ 已有题目指纹去重。draft 非终稿 → blocked；Bloom 分布缺失 → NEED_INPUT。四题型文件按需生成，bloom_map.md 四元组核对表为必产锚。"
+      "note": "v2.17.0 新增·可选增强（填 writer 资源位题库占位）。★唯一非幂等成员：执行前必须查 assessment/ 已有题目指纹去重。draft 非终稿 → blocked；Bloom 分布缺失 → NEED_INPUT。四题型文件按需生成，bloom_map.md 四元组核对表为必产锚。",
+      "silent_exit_detect_s": 90
     },
     "smart-textbook-team-team-lead": {
       "role": "编排",
       "must_produce": [
+        "运行态/workflow-state.yaml",
         "运行态/progress.md"
+      ],
+      "must_produce_patterns": [
+        "运行态/progress_R*.md",
+        "运行态/workflow-state_R*.yaml"
       ],
       "must_not_write": [
         "章节/{ch}/draft.md",
@@ -192,7 +229,8 @@
       "max_retry": 3,
       "on_partial": "BLOCK",
       "on_timeout": "TIMEOUT",
-      "note": "编排者代写成员产出文件 = 越界（契约三原则②）"
+      "note": "编排者代写成员产出文件 = 越界（契约三原则②）",
+      "silent_exit_detect_s": 90
     }
   }
 }

@@ -18,6 +18,9 @@ stt.py — 智能教材编写天团 统一 CLI 入口（改造批次，2026-11-1
                                    （W6「不新增相位」纪律不变）：引用访问状态 / 门禁 3.6
                                    patch 边界 / 术语表变更影响面三条判据串联不短路
   stt spawn --member <id> ...      封装 assemble_spawn_prompt.py（成员人设注入）
+                                   ★P1-5：给了 --work-root/--chapter 时，
+                                   派单前**强制** advisory 消费检查，
+                                   有未处置 ⇒ 阻断（不产出任务包）
   stt net-words --target <n> <f>   封装 count_net_words.py（门禁 3.2）
   stt verify [--root <pkg>]        跑 4 项静态一致性检查（doc/phase/frontmatter/红道登记）
 
@@ -277,8 +280,56 @@ def cmd_gate(args: argparse.Namespace) -> int:
     return 2
 
 
+def _check_advisory_gate(work_root: str, chapter: str, phase: str) -> int:
+    """★P1-5 派单前 advisory 强制消费检查（方案 P1-5 改动② / 验证方法②）。
+
+    病灶：R1 报告 advisory-4 要求「R2 前派 gap-retrieval」，但 R2 任务包未派，
+    R2 = 纯扩写。主理人未消费 advisory，**也无任何机制提示**。
+
+    本函数把「派单前必须读台账；有未处置 advisory ⇒ 强制说明处置结论」
+    变成**可执行拦截**：未处置 ⇒ 非零退出，spawn 不执行（不产出任务包）。
+    有未处置时按方案要求打印派单指令模板，让主理人照抄处置结论。
+
+    返回：0 = 可派单；1 = 有未处置 advisory（已阻断）；2 = 输入缺失。
+    """
+    if not work_root or not chapter:
+        # 拿不到 work-root/chapter ⇒ 无法判定；**不静默放行**（fail-closed），
+        # 但这是调用方没给上下文，按 usage 错误处理（2），不当作「无 advisory」。
+        sys.stderr.write(
+            "[spawn:advisory] 需要 --work-root 与 --chapter 才能做派单前"
+            "advisory 检查（方案 P1-5：派单前必须读台账）\n")
+        return 2
+    return _run("check_advisory_disposition.py",
+                ["--work-root", work_root, "--chapter", chapter,
+                 "--phase", phase or ""])
+
+
 def cmd_spawn(args: argparse.Namespace) -> int:
-    """封装 assemble_spawn_prompt.py（其自身会解析联邦 shared-core / vendor 兜底）。"""
+    """封装 assemble_spawn_prompt.py（其自身会解析联邦 shared-core / vendor 兜底）。
+
+    ★P1-5：派单前**强制** advisory 检查 —— 有未处置 advisory ⇒ 阻断，
+    不产出任务包。逃生阀 `--advisory-override`（须同时给 `--advisory-reason`），
+    用于主理人显式判断「本轮不消费」的例外场景，且必留理由。
+    """
+    # ── P1-5 派单前闸门（先于 assemble） ──
+    if args.work_root and args.chapter:
+        if args.advisory_override:
+            if not args.advisory_reason:
+                sys.stderr.write(
+                    "[spawn:advisory] --advisory-override 必须同时给"
+                    "--advisory-reason（例外放行必留理由，方案 P1-5）\n")
+                return 2
+            print(f"[spawn:advisory] 例外放行（override）：{args.advisory_reason}")
+        else:
+            print("\n=== P1-5 派单前 advisory 检查 ===")
+            rc = _check_advisory_gate(args.work_root, args.chapter,
+                                      args.phase or "")
+            if rc != 0:
+                print("\n❌ 派单被阻断：存在未处置 advisory（方案 P1-5 改动②）")
+                print("   请先处置（record_trace.py --advisory-disposition）"
+                      "或显式 --advisory-override --advisory-reason 说明例外。")
+                return 1 if rc == 1 else 2
+
     base = ["--member", args.member, "--task-id", args.task_id, "--task-file", args.task_file]
     if args.run_dir:
         base += ["--run-dir", args.run_dir]
@@ -337,6 +388,17 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--run-dir", default=None)
     s.add_argument("--check-task-package", action="store_true")
     s.add_argument("--out", default=None)
+    # ── ★P1-5 派单前 advisory 闸门参数 ──
+    s.add_argument("--work-root", default=None,
+                   help="WORK_ROOT 根目录（给了则启用 P1-5 派单前 advisory 检查）")
+    s.add_argument("--chapter", default=None,
+                   help="章节号，如 ch08（P1-5 检查需要）")
+    s.add_argument("--phase", default=None,
+                   help="下一轮轮次（如 PRODUCE-R2），用于 gap-retrieval 提示")
+    s.add_argument("--advisory-override", action="store_true",
+                   help="例外放行：跳过 advisory 阻断（须同时给 --advisory-reason）")
+    s.add_argument("--advisory-reason", default=None,
+                   help="例外放行理由（--advisory-override 时必填）")
     s.set_defaults(func=cmd_spawn)
 
     n = sub.add_parser("net-words", help="封装 count_net_words.py（门禁 3.2）")

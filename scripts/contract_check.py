@@ -531,17 +531,25 @@ def _conflict_analysis(pkg_root: Path, member: str, mc: dict,
 
 
 def _files_under(work_root: Path, pattern: str) -> list[str]:
-    """列出 work_root 下匹配给定（已归一）路径模式的实际文件。"""
+    """列出 work_root 下匹配给定（已归一）路径模式的实际文件。
+
+    ★P1-2 修复：`prefix` 取 `*` **之前**的最长**目录**前缀。
+    旧实现 `pat.split('*')[0].rstrip('/')` 在 `*` 位于路径**中间**时
+    （如 `章节/ch08/draft_R*.md`）会得到 `章节/ch08/draft_R`——
+    这是一个**不存在的目录** ⇒ base.is_dir() 为假 ⇒ 直接返回空列表。
+    后果：`must_produce_patterns` 的版本化产物永远匹配不到（静默失效）。
+    修法：前缀只取到最后一个 `/` 为止，剩余部分交给 fnmatch 判定。
+    """
     pat = _norm_pattern(pattern, None)
     if not pat:
         return []
     if '*' not in pat:
         return [pat] if (work_root / pat).is_file() else []
-    prefix = pat.split('*')[0].rstrip('/')
+    head = pat.split('*')[0]
+    prefix = head[:head.rfind('/') + 1] if '/' in head else ''
     base = work_root / prefix if prefix else work_root
     if not base.is_dir():
         return []
-    tail = pat[len(prefix):].lstrip('/')
     out: list[str] = []
     for f in base.rglob('*'):
         if not f.is_file():
@@ -550,7 +558,7 @@ def _files_under(work_root: Path, pattern: str) -> list[str]:
             rel = str(f.relative_to(work_root)).replace('\\', '/')
         except ValueError:
             continue
-        if fnmatch.fnmatch(rel, pat) or (tail and fnmatch.fnmatch(rel, tail)):
+        if fnmatch.fnmatch(rel, pat):
             out.append(rel)
     return sorted(set(out))
 
@@ -616,7 +624,28 @@ def check_contract(work_root: Path, pkg_root: Path, member: str,
         targets = [t.replace('{节号}', section_no) for t in targets]
 
     # ── 落盘核对 ──────────────────────────────────────────────────────
-    present, missing = [], []
+    # ★P1-2（2026-12-11）：核对升级为**三项齐备**判定——
+    #   ① 文件存在且非空；
+    #   ② trace.artifacts 声明了该路径（成员自报，L2 证据）；
+    #   ③ 成员 from 匹配（自报者就是被核对者本人）。
+    # 缺 ②③ ⇒ 判「疑似」不 PASS（方案 P1-2 验证方法②：
+    #   「产物存在但 trace.artifacts 未声明 ⇒ 仍判疑似不 PASS」）。
+    #
+    # 稳定路径 OR 版本化路径命中其一即算「产物存在」——
+    # must_produce_patterns 承载版本化产物（章节/{ch}/draft_R*.md）。
+    present, missing, suspected_undeclared = [], [], []
+    reported_paths = {r['path'] for r in _reported_artifacts(work_root, member)}
+    # 成员自报产物归一为匹配用的 glob 模式集合
+    reported_globs = {_norm_pattern(rp, chapter) for rp in reported_paths}
+
+    def _is_declared(rel: str) -> bool:
+        """该路径是否被本成员在 trace.artifacts 中声明过（含版本化 glob 命中）。"""
+        if rel in reported_paths:
+            return True
+        norm = _norm_pattern(rel, chapter)
+        return any(fnmatch.fnmatch(norm, g) or fnmatch.fnmatch(rel, g)
+                   for g in reported_globs)
+
     for pat in targets:
         rel = expand(pat, chapter, slug)
         if '{' in rel:
@@ -634,6 +663,67 @@ def check_contract(work_root: Path, pkg_root: Path, member: str,
         else:
             missing.append({'path': rel,
                             'reason': 'NOT_FOUND' if not p.exists() else 'EMPTY_FILE'})
+
+    # ── 版本化产物：must_produce_patterns 命中（稳定路径不存在时启用）──
+    # 契约语义（方案 P1-2 改动①）：must_produce 登记**稳定路径**
+    # （章节/{ch}/draft.md），must_produce_patterns 登记**版本化路径**
+    # （章节/{ch}/draft_R*.md）；核对时「稳定路径存在 OR 版本化路径存在」
+    # 即算产物存在 ⇒ 稳定路径缺失但版本化路径命中时，**不算缺项**。
+    matched_pattern: dict[str, list[str]] = {}
+    if not produce and not task_type:
+        for pat in (mc.get('must_produce_patterns') or []):
+            rel_pat = expand(pat, chapter, slug)
+            if '{' in rel_pat:
+                continue
+            hits = []
+            for f in _files_under(work_root, _norm_pattern(rel_pat, chapter)):
+                fp = work_root / f
+                if fp.is_file() and fp.stat().st_size > 0:
+                    hits.append(f)
+            if hits:
+                matched_pattern[rel_pat] = sorted(hits)
+
+    # 稳定路径全部缺失、但版本化路径有命中 ⇒ 该成员的产物槽位已由
+    # 版本化产物满足；把命中的实际路径计入 present（不再算缺项）。
+    if matched_pattern and not present:
+        for pat, hits in matched_pattern.items():
+            for h in hits:
+                present.append(h)
+                missing = [m for m in missing
+                           if not fnmatch.fnmatch(h, _norm_pattern(pat, chapter))]
+        # 版本化命中后，剩余 missing 条目不再对应「一个都没交」
+        # （若仍有别的槽位缺失，判定走 PARTIAL 分支）。
+
+    # ── 三项齐备的第三项：trace.artifacts 声明 + from 匹配 ────────────
+    # 文件在但没人自报写它 ⇒ 疑似（不阻断、不 PASS）
+    #
+    # ★P1-2 语义细化：版本化产物命中的是「一族产物」
+    # （章节/ch08/draft_R*.md → draft_R1.md / draft_R2.md）。
+    # 这一族只要求**至少一个成员被 trace.artifacts 声明**——
+    # 因为契约登记的是「该成员必须产出这一族产物」，不是「逐个文件都要声明」。
+    # 未被声明的同族文件记为疑似（历史轮次产物，正常现象），不判缺项。
+    require_declared = not (produce or task_type or mode == 'sections')
+    if require_declared and matched_pattern:
+        declared_in_family = any(
+            _is_declared(h) for hits in matched_pattern.values() for h in hits)
+        if declared_in_family:
+            for pat, hits in matched_pattern.items():
+                for h in hits:
+                    if h in present and not _is_declared(h):
+                        present.remove(h)
+                        suspected_undeclared.append(h)
+
+    for rel in list(present) if require_declared else []:
+        if _is_declared(rel):
+            continue
+        present.remove(rel)
+        missing.append({
+            'path': rel,
+            'reason': 'NOT_DECLARED_IN_TRACE',
+            'note': '产物文件存在但 trace.artifacts 未声明该路径'
+                    '（或声明者 from 不匹配本成员）→ 疑似交付，不判 PASS',
+        })
+        suspected_undeclared.append(rel)
 
     # ── 越界写检测（must_not_write）· 三级证据分级 ──────────────────────
     # **核心认知（2026-11-04 真实样本实测纠正）**：「文件存在」**不能**证明
@@ -750,6 +840,9 @@ def check_contract(work_root: Path, pkg_root: Path, member: str,
         'conditional_skipped': conditional_skipped,
         'out_of_scope': out_of_scope,
         'suspected': suspected,
+        # ★P1-2：文件存在但 trace.artifacts 未声明 ⇒ 疑似（不阻断）
+        'suspected_undeclared': suspected_undeclared,
+        'matched_patterns': matched_pattern,
         'conflicts': conflicts,
         'overlaps': overlaps,
         'on_partial': action,
@@ -757,7 +850,7 @@ def check_contract(work_root: Path, pkg_root: Path, member: str,
         'timeout_budget_s': mc.get('timeout_budget_s'),
         'max_retry': mc.get('max_retry'),
         'detail': {
-            'PASS': 'must_produce 全部落盘，可推进',
+            'PASS': 'must_produce 全部落盘（文件存在 + trace.artifacts 声明 + from 匹配），可推进',
             'PARTIAL': f'缺 {len(missing)} 项产物 → 按契约处置 {action}'
                        f'（不得静默当合格）',
             'MISSING': '应产出物一个都没有 → 本轮未交付，按 E2 处置',
@@ -906,6 +999,21 @@ def render(r: dict) -> str:
             lines.append(f'    ? {m["path"]}  [{m["reason"]}]')
         if len(r['suspected']) > 10:
             lines.append(f'    … 另有 {len(r["suspected"]) - 10} 项')
+    # ★P1-2：产物存在但 trace.artifacts 未声明 ⇒ 疑似交付（不判 PASS）
+    if r.get('suspected_undeclared'):
+        lines.append(f'  疑似（产物在但 trace.artifacts 未声明，不判 PASS，'
+                     f'共 {len(r["suspected_undeclared"])} 项）：')
+        for rel in r['suspected_undeclared'][:10]:
+            lines.append(f'    ? {rel}  [NOT_DECLARED_IN_TRACE]')
+        if len(r['suspected_undeclared']) > 10:
+            lines.append(f'    … 另有 {len(r["suspected_undeclared"]) - 10} 项')
+    # ★P1-2：版本化产物命中记录
+    if r.get('matched_patterns'):
+        lines.append('  版本化产物命中（must_produce_patterns）：')
+        for pat, hits in r['matched_patterns'].items():
+            lines.append(f'    · {pat} → {len(hits)} 个：'
+                         + ', '.join(hits[:5])
+                         + ('…' if len(hits) > 5 else ''))
     return '\n'.join(lines)
 
 

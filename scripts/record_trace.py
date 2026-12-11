@@ -187,6 +187,23 @@ def main() -> int:
     ap.add_argument('--divergence', default='',
                     help='JSON 化分歧记录（★G4）: {"parties","issue","resolution",'
                          '"rule_ref"}——审查与写作有分歧时必附;无分歧不传')
+    # ── ★P1-3（2026-12-11）：黑板 patch 与 advisory 处置 ───────────────
+    ap.add_argument('--blackboard-patch', default='',
+                    help='★P1-3 黑板 patch（点分路径=值，逗号分隔）: '
+                         '"budget.tokens_used=64300,gates.gate2=pass"——'
+                         '写 trace 的同时原子更新黑板并记 '
+                         '运行态/blackboard-diff.jsonl（取代手工 patch）')
+    ap.add_argument('--advisory-disposition', default='',
+                    help='★P1-5 advisory 处置: "已派:gap-retrieval" / '
+                         '"已采纳:…" / "已驳回:理由"——写入 '
+                         'review/advisories.jsonl 台账')
+    ap.add_argument('--advisory-id', default='',
+                    help='★P1-5 advisory 编号（如 advisory-4）——'
+                         '与 --advisory-disposition 配对使用')
+    ap.add_argument('--advisory-source', default='',
+                    help='★P1-5 advisory 来源报告（如 round1_report.md）')
+    ap.add_argument('--advisory-round', default='',
+                    help='★P1-5 advisory 所在轮次（如 R1）')
     args = ap.parse_args()
 
     # ── G6: tokens 对账分支 ──
@@ -454,7 +471,146 @@ def main() -> int:
                 pass
 
     print(f'OK  trace[{args.task_id}] → {trace_file}')
+
+    # ── ★P1-3（2026-12-11）：黑板 patch（原子更新 + diff 落盘）───────
+    # 取代「主理人手工 patch 黑板」——手工 patch 是黑板/trace 双源打架
+    # 的根源（tokens_used 恒 8000 vs trace 实际 64300）。
+    if args.blackboard_patch:
+        try:
+            _apply_blackboard_patch(
+                Path(args.work_root).expanduser(),
+                args.blackboard_patch,
+                actor=args.src or '',
+                task_id=args.task_id,
+            )
+        except Exception as e:
+            # 黑板 patch 失败**不静默**：trace 已写入，但黑板没跟上
+            # ⇒ 必须显式报错（退出码非 0），让主理人知道要补 patch。
+            print(f'[ERROR] 黑板 patch 失败：{e}', file=sys.stderr)
+            print('        trace 已写入，但黑板未同步——必须重跑本命令'
+                  '（黑板是断点续跑的唯一依据）', file=sys.stderr)
+            return 3
+
+    # ── ★P1-5（2026-12-11）：advisory 处置写入台账 ────────────────────
+    if args.advisory_disposition:
+        try:
+            _apply_advisory_disposition(
+                Path(args.work_root).expanduser(),
+                args.advisory_disposition,
+                actor=args.src or '',
+                task_id=args.task_id,
+                chapter=(args.correlation_id or args.task_id.split('-')[0]),
+                advisory_id=args.advisory_id,
+                source_report=args.advisory_source,
+                round_no=args.advisory_round,
+            )
+        except Exception as e:
+            print(f'[ERROR] advisory 处置写入失败：{e}', file=sys.stderr)
+            return 3
+
     return 0
+
+
+def _parse_patch_spec(spec: str) -> dict[str, str]:
+    """解析 `--blackboard-patch` 规格：`k1=v1,k2=v2`。
+
+    值里的 `,` 用 `\\,` 转义；`=` 只切第一刀（值里可含 `=`）。
+    """
+    out: dict[str, str] = {}
+    if not spec:
+        return out
+    items, buf, esc = [], '', False
+    for ch in spec:
+        if esc:
+            buf += ch
+            esc = False
+        elif ch == '\\':
+            esc = True
+        elif ch == ',':
+            items.append(buf)
+            buf = ''
+        else:
+            buf += ch
+    items.append(buf)
+    for it in items:
+        it = it.strip()
+        if not it:
+            continue
+        if '=' not in it:
+            raise ValueError(f'黑板 patch 项缺 "="：{it!r}（应形如 key=value）')
+        k, v = it.split('=', 1)
+        k = k.strip()
+        if not k:
+            raise ValueError(f'黑板 patch 键为空：{it!r}')
+        out[k] = v.strip()
+    return out
+
+
+def _apply_blackboard_patch(work_root: Path, spec: str, actor: str = '',
+                            task_id: str = '') -> dict:
+    """把 patch 应用到黑板（走 _blackboard SSOT）。"""
+    import _blackboard as bb  # scripts 同目录
+
+    raw = _parse_patch_spec(spec)
+    if not raw:
+        raise ValueError('黑板 patch 规格为空')
+    # 值归一：先按黑板现有值的类型 coerce（_blackboard._coerce_value），
+    # 这里先做字符串层面的常见类型推断，避免 "64300" 被写成 str。
+    patches: dict[str, object] = {}
+    for k, v in raw.items():
+        low = v.strip().lower()
+        if low in ('true', 'yes'):
+            patches[k] = True
+        elif low in ('false', 'no'):
+            patches[k] = False
+        elif low in ('null', 'none', ''):
+            patches[k] = None
+        else:
+            try:
+                patches[k] = int(v)
+            except ValueError:
+                try:
+                    patches[k] = float(v)
+                except ValueError:
+                    patches[k] = v
+    res = bb.patch_blackboard(work_root, patches, actor=actor, task_id=task_id)
+    for a in res['applied']:
+        print(f"BLACKBOARD_PATCH {a['key']}: {a['old']!r} → {a['new']!r}")
+    return res
+
+
+def _apply_advisory_disposition(work_root: Path, disposition: str, actor: str = '',
+                                task_id: str = '', chapter: str = '',
+                                advisory_id: str = '', source_report: str = '',
+                                round_no: str = '') -> dict:
+    """把 advisory 处置写入 `章节/{ch}/review/advisories.jsonl` 台账。
+
+    处置语义（方案 P1-5）：`已派:<动作>` / `已采纳:<内容>` / `已驳回:<理由>`。
+    台账每条：来源报告/轮次/advisory 项/处置/时间/执行者。
+    走 `_advisories` SSOT（追加写 + flock），不做本地实现（避免双写漂移）。
+    """
+    import _advisories as adv  # scripts 同目录
+
+    disp = (disposition or '').strip()
+    if not disp:
+        raise ValueError('advisory 处置为空')
+    if ':' in disp:
+        action, detail = disp.split(':', 1)
+    else:
+        action, detail = disp, ''
+    action = action.strip()
+    if action not in adv.DISPOSITIONS:
+        raise ValueError(
+            f'advisory 处置动作非法：{action!r}'
+            f'（须为 {"/".join(adv.DISPOSITIONS)}）')
+    rec = adv.new_record(
+        advisory_id=advisory_id, chapter=chapter,
+        source_report=source_report, round_no=round_no,
+        item=detail, actor=actor, task_id=task_id,
+        action=action, detail=detail)
+    p = adv.append_ledger(work_root, chapter, rec)
+    print(f'ADVISORY_DISPOSITION {action}: {detail or "(无详情)"} → {p}')
+    return rec
 
 
 def tokens_summary(work_root: Path) -> int:

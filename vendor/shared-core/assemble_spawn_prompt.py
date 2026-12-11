@@ -562,8 +562,10 @@ def assemble(expert_dir: Path, member_id: str, fm: dict, body: str,
     lines.append("")
 
     lines.append("【回传要求·双通道】")
+    artifact_path_hint = "(以任务包 output_format 约定的产物路径为准；"
     if run_dir:
         artifact = f"{run_dir}/{task_id or 'T-UNKNOWN'}__{member_id}.md"
+        artifact_path_hint = artifact
         lines.append(f"通道1（主·必须）：把完整产出写入文件 `{artifact}`。"
                      f"优先用 Write 工具；若无 Write 权限，改用 Bash heredoc "
                      f"（`cat > \"{artifact}\" << 'ARTEOF' ... ARTEOF`）。"
@@ -584,6 +586,45 @@ def assemble(expert_dir: Path, member_id: str, fm: dict, body: str,
     lines.append("")
     lines.append("【主理人·路由落盘提醒】本次派单对应一条 RoutingDecision——spawn 前请确认已 append 到本包 "
                  "routing-log（decision_id / target / confidence / reasoning；漏记 = 违反路由决策协议）。")
+
+    # ── ★P1-4（2026-12-11）：「开工三件套」下沉到派单模板尾部 ────────────────
+    # 病灶（方案 P1-4「触发原因」）：
+    #   LE-20261015-05 是该环境最严重的单点故障（15 分钟静默退出、三通道全盲）。
+    #   有效解已知且已写进协议（harness §6.4「开工三件套：3 步内先落盘骨架」，
+    #   重试轮 90 秒出首版产物），**但实测两份 spawn 产物中该措辞命中数 = 0**
+    #   ⇒ 纪律没有下沉到指令层。
+    # 修法（方案 P1-4 改动①）：把「开工三件套」写进**任务包模板尾部**
+    # （不只是 skill 文本）——本段是 spawn 文案的**确定性注入点**，
+    # 主理人每次 assemble 都会带上它，成员不可能看不到。
+    lines.append("")
+    lines.append("【开工三件套｜3 步内先落盘骨架（硬性动作序列，不得跳过）】")
+    lines.append("① **3 步内先落盘骨架**：读完任务包后，**先把产出文件的骨架**"
+                 "（全部章节标题 + 占位段）Write 到约定产物路径——"
+                 "任何时点被截断都有可审计产物；")
+    lines.append("② **逐段补全**：用 Edit/重写增量补内容，"
+                 "禁止「全憋在内存里最后一次性写」；")
+    lines.append("③ **收尾三件套**：patch 黑板（record_trace.py --blackboard-patch）"
+                 "+ trace（record_trace.py）+ progress。")
+    lines.append("⚠️ **为什么是硬性的**：实测（LE-20261015-05）首轮静默退出 15 分钟、"
+                 "三通道全盲；重试轮加了本段后 **90 秒即有首版产物**、3m13s 完整交付。"
+                 "同一成员同一协议，差异只在落盘时机。")
+    lines.append(f"⚠️ **落盘绝对路径**（禁止相对路径、禁止猜测）：{artifact_path_hint}")
+    lines.append("")
+
+    # ── ★P1-4（2026-12-11）：E1 重试派单模板固化三条加固 ───────────────────
+    # 方案 P1-4 改动②：E1 重试派单模板固化三条加固——重申绝对路径 /
+    # 写明「先落盘骨架」/ MCP 不可用走 URL 降级链。
+    # 这三条此前只写在 harness §6.4 的散文里，**没进模板**⇒ 重试派单时
+    # 主理人极可能复制粘贴不带这三条 ⇒ 静默退出复发。
+    lines.append("【E1 重试派单模板·主理人照抄三条加固】"
+                 "（首次派单可省；E1 重试时**必须**逐条带上）")
+    lines.append("① **重申落盘绝对路径**：把产物绝对路径原样写进指令"
+                 "（不要写「在章节目录下」这类相对描述）；")
+    lines.append("② **写明「先落盘骨架」**：把上方【开工三件套】整段复制进重试指令——"
+                 "重试轮的首个动作必须是落骨架，不是重读任务包；")
+    lines.append("③ **MCP 不可用走 URL 降级链**：文献/核验类 MCP 不可用时，"
+                 "直接走 citation-verify 的 URL 降级链，**不为单点卡死**"
+                 "（卡死 = 静默退出 = 本次派单白跑）。")
     return "\n".join(lines)
 
 
