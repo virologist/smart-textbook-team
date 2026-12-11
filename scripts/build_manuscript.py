@@ -55,6 +55,7 @@ import sys
 import tempfile
 from pathlib import Path
 from _common import log  # B4/B5：统一日志通道 SSOT
+from _draft_paths import (resolve_draft, describe_draft_candidates)  # ★版本化稿名 SSOT
 
 # ──────────────────────────────────────────────────────────── CONFIG（可覆写）
 # 版式默认（对应 manuscript-delivery skill §3.1；--reference-doc 优先于本区）
@@ -158,7 +159,14 @@ def assemble_md(work_root: Path, chapter: str, textbook: str) -> Path:
     置 0 并 WARN，不编造。
     """
     ch_dir = work_root / "章节" / chapter
-    draft = ch_dir / "draft.md"
+    # ★版本化稿名解析走 SSOT（scripts/_draft_paths.py）：
+    #   真实产出是 draft_R2.md（协议规定 PRODUCE-R2 的产物名），
+    #   硬编码 draft.md ⇒ 装配在真实工作区直接失败。
+    draft = resolve_draft(ch_dir)
+    if draft is None:
+        log(f"装配失败：{ch_dir}/draft.md 不存在（亦无 draft_R*.md）；"
+            f"候选: {describe_draft_candidates(ch_dir)}", "ERROR")
+        sys.exit(2)
     if not draft.is_file():
         log(f"装配失败：{draft} 不存在", "ERROR")
         sys.exit(2)

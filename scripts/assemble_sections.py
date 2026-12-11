@@ -52,6 +52,7 @@ from pathlib import Path
 
 from _profile_loader import read_discipline, load_section7
 from _common import log  # B4/B5：统一日志通道 SSOT
+from _draft_paths import resolve_draft, canonical_draft_name  # ★版本化稿名 SSOT
 # R-11：3.1 行级口径的唯一实现上提到 _gate_criteria，节级与整章闸口共用同一谓词
 from _gate_criteria import find_untagged_data_lines, find_invalid_fig_slot_numbers  # noqa: E402
 
@@ -337,7 +338,11 @@ def main() -> int:
         if fm:
             body = body[fm.end():]
         parts.append(body)
-    draft = ch_dir / "draft.md"
+    # ★版本化稿名解析走 SSOT（scripts/_draft_paths.py）。
+    #   拼接产物落盘名沿用既有 `draft.md` 约定（对外行为不变）。
+    draft = resolve_draft(ch_dir)
+    if draft is None:
+        draft = ch_dir / canonical_draft_name(ch_dir)
     head = ""
     if draft.is_file():
         old = draft.read_text(encoding="utf-8")

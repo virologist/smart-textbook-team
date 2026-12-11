@@ -118,9 +118,21 @@ STOP_ZH = {
 }
 
 # 数值：必须带单位，且支持区间（单位词表来自判据数据文件，通用层零学科常量）
+#
+# ★缺陷③修复（最终验收实测暴露，PMID 29911151）：
+#   文献摘要原文 "ranged from 76.80 to 84.41%"（英文连接词 to）
+#   主张写法     "76.80%–84.41%"（U+2013 短破折号）
+#   ⇒ 旧分隔符集 `[~～\-—至]` 既不含 U+2013、也不含英文 to/and/or
+#      ⇒ 区间两端数值漏检 ⇒ 误判「定量未获支撑」（假阴性）。
+#   修法：分隔符集抽为 SSOT（`_RANGE_SEP`），NUM_RE / NUM_TIGHT / num_hit
+#         三处共用，不再各写各的（此前三处各写各的，本身就是漂移源）。
+#   ★只做**书写形式**等价（分隔符/尾零/单位位置），不改有效数字。
+_RANGE_SEP = r"[~～\-—–至]|\b(?:to|and|or)\b"
+_RANGE_SEP_ALT = (r"(?:~|～|-|—|–|至|\bto\b|\band\b|\bor\b)")
+
 NUM_RE = re.compile(
     r"(\d+(?:\.\d+)?)"
-    r"(?:\s*[~～\-—至]\s*(\d+(?:\.\d+)?))?"
+    r"(?:\s*(?:" + _RANGE_SEP_ALT + r")\s*(\d+(?:\.\d+)?))?"
     r"\s*(?:" + _units_alt("NUM_RE") + r")"
 )
 
@@ -128,7 +140,7 @@ NUM_RE = re.compile(
 #          —— 百分号前有空格，v4 正则要求紧邻 ⇒ 假阴性「定量未获支撑」）
 NUM_TIGHT = re.compile(
     r"(\d+(?:\.\d+)?)"
-    r"(?:\s*[~～\-—至]\s*(\d+(?:\.\d+)?))?"
+    r"(?:\s*(?:" + _RANGE_SEP_ALT + r")\s*(\d+(?:\.\d+)?))?"
     r"\s*(?:" + _units_alt("NUM_TIGHT") + r")"
 )
 # 中文计数型数值（"1568 例感染"）：数字 + 可选空格 + 中文计数词
@@ -397,6 +409,36 @@ def hit_en(text, tok):
     return bool(re.search(pat, text.lower()))
 
 
+def _num_variants(num: str):
+    """数值的等价书写形式（尾零归一）。
+
+    ★缺陷②修复：主张与文献的尾零写法不一致会导致数值漏检。
+    候选集：原值 / 去尾零（`76.80`→`76.8`）/ 补一位尾零（`76.8`→`76.80`）。
+    仅在含小数点时做归一；整数保持原样（避免 `80` 与 `80.0` 的歧义）。
+    """
+    out = [num]
+    if "." not in num:
+        return out
+    try:
+        f = float(num)
+    except ValueError:
+        return out
+    trimmed = num.rstrip("0").rstrip(".")
+    if trimmed and trimmed != num:
+        out.append(trimmed)
+    # 补一位尾零（仅当去尾零后有 1 位小数）
+    if "." in trimmed:
+        out.append(trimmed + "0")
+    # 避免浮点格式化引入科学计数法
+    out = [x for x in out if x and "e" not in x.lower() and "inf" not in x.lower()]
+    seen, res = set(), []
+    for x in out:
+        if x not in seen:
+            seen.add(x)
+            res.append(x)
+    return res
+
+
 def num_hit(body, num):
     r"""数值 + 单位邻近命中（R7 v3 引入，v4 扩展，v5 修正空格容错）
 
@@ -408,9 +450,26 @@ def num_hit(body, num):
     v5 统一：NUM_RE 与 num_hit 共用同一单位词表，且允许中间空格。
     """
     units = _NUM_UNITS["num_hit"]
+    # ★缺陷②修复（最终验收实测暴露）：主张写 `76.80%`、文献正文写 `76.8 %`
+    #   ⇒ 字面量匹配不命中 ⇒ 误判「定量未获支撑」。
+    #   修法：**尾零归一**——同一数值的等价写法全部纳入候选：
+    #     76.80 ⇄ 76.8（去尾零）；76.8 ⇄ 76.80（补尾零）。
+    #   ★只改书写形式，不改有效数字（不做四舍五入），故不引入语义误判。
+    cands = _num_variants(num)
     for u in units:
-        pat = (r"(?<![\w.])" + re.escape(num)
-               + r"(?:\s*[~～\-—至]\s*\d+(?:\.\d+)?)?"
+        for cand in cands:
+            pat = (r"(?<![\w.])" + re.escape(cand)
+                   + r"(?:\s*(?:" + _RANGE_SEP_ALT + r")\s*\d+(?:\.\d+)?)?"
+                   + r"\s*" + re.escape(u) + r"(?![\w])")
+            if re.search(pat, body.lower()):
+                return True
+    # ★缺陷③补充：英文文献常见的「区间两端只挂末项单位」写法——
+    #   "ranged from 76.80 to 84.41%"（76.80 后面没有 %）
+    #   ⇒ 上面的「数值紧邻单位」模式对区间首项不成立。
+    #   放宽：允许「首项 + 区间连接符 + 末项 + 单位」整体命中。
+    for cand in cands:
+        pat = (r"(?<![\w.])" + re.escape(cand)
+               + r"\s*(?:" + _RANGE_SEP_ALT + r")\s*\d+(?:\.\d+)?"
                + r"\s*" + re.escape(u) + r"(?![\w])")
         if re.search(pat, body.lower()):
             return True
@@ -418,17 +477,33 @@ def num_hit(body, num):
 
 
 def entities_in(claim):
-    """抽取主张内的领域实体（中文实体 + 英文实词）"""
+    """抽取主张内的领域实体。
+
+    ★缺陷①修复（最终验收实测暴露）：本函数原返回 `(zh, out)`，其中
+    `out = zh + en`（**中英合并**）。`evaluate()` 把第二项当纯英文实词用
+    （`len(w) >= 5` 过滤）⇒ 中文实体（如「鸡」）被整段丢弃 ⇒
+    「只含中文实体」的主张一律判主题错配（结构性假阳性）。
+
+    修法：拆成三项，**职责清晰**：
+      · zh        —— 中文实体词（来自 ENTITY_MAP）
+      · en_words  —— **纯英文**实词（长度 ≥3、非停用词）
+      · all_terms —— zh + en_words（供「任何术语命中」类判断用）
+    """
     zh = [z for z in ENTITY_MAP if z in claim]
     en = [w.lower() for w in re.findall(r"[A-Za-z][A-Za-z0-9\-]{2,}", claim)]
     en = [w for w in en if w not in STOP_EN and len(w) >= 3]
-    # 去重保序
-    seen, out = set(), []
-    for x in zh + en:
-        if x.lower() not in seen:
-            seen.add(x.lower())
-            out.append(x)
-    return zh, out
+    # 去重保序（分列处理：zh 与 en_words 各自保序）
+    def _dedup(items):
+        seen, out = set(), []
+        for x in items:
+            k = x.lower()
+            if k not in seen:
+                seen.add(k)
+                out.append(x)
+        return out
+    zh = _dedup(zh)
+    en_words = _dedup(en)
+    return zh, en_words, zh + en_words
 
 
 # ── ★K（v2.10.5）：判据层学科化——profile §7b 覆盖默认判据数据 ──────────────
@@ -508,7 +583,7 @@ def evaluate(claim, title, abstract, body, source):
     3. **数值缺失只在有全文时判**：摘要级文献的数值不能由摘要单独确证，
        记为「摘要级（数值未在摘要出现）」而非硬性缺失。
     """
-    zh, en_words = entities_in(claim)
+    zh, en_words, all_terms = entities_in(claim)
     l1 = (title + " " + abstract).lower()      # L1 题名+摘要
     l2 = body.lower()                          # L2 全文正文
     has_full = source == "全文"
@@ -539,16 +614,25 @@ def evaluate(claim, title, abstract, body, source):
     missed_nums = [n for n in nums if not num_hit(l2 + " " + l1, n)]
 
     # ── 主题相关性：核心实体在 L1 或 L2 命中 ──
+    # ★缺陷①修复：无核心实体时，原实现只用**英文**实词（len≥5）判断；
+    #   中文实体被上游 entities_in 合并进 en_words 后同样被 len≥5 过滤，
+    #   导致「只含中文实体」的主张候选集为空 ⇒ 恒判主题错配。
+    #   修法（分层，口径与 core 分支一致）：
+    #   ① 有核心实体 → 核心实体在 L1/L2 命中即可；
+    #   ② 无核心实体但有中文实体 → 中文实体在 L1/L2 命中即可；
+    #   ③ 完全无实体（纯数值主张）→ 不判主题错配（交由数值/实体覆盖层判定）。
     core = [z for z in zh if z in THEME_ENTITIES]
     theme_ok = True
     if core:
         theme_ok = any(
             any(hit_en(l1, c) or hit_en(l2, c) for c in ENTITY_MAP[z]) for z in core
         )
-    else:
-        # 无核心实体 → 用长英文实词判断
-        theme_ok = (not en_words) or any(hit_en(l1, w) or hit_en(l2, w)
-                                          for w in en_words if len(w) >= 5)
+    elif zh:
+        theme_ok = any(
+            any(hit_en(l1, c) or hit_en(l2, c) for c in ENTITY_MAP[z]) for z in zh
+        )
+    elif en_words:
+        theme_ok = any(hit_en(l1, w) or hit_en(l2, w) for w in en_words if len(w) >= 5)
 
     # ── 判定 ──
     if not theme_ok:
@@ -606,9 +690,12 @@ def self_test() -> int:
     if "25" not in nums or "50" not in nums or "1568" not in nums:
         print(f"  ✗ 数值抽取不完整: {nums}"); ok = False
     # 4) 实体抽取
-    zh, _ = entities_in("鸡舍氨气读数达到 100 ppm 时出现角膜溃疡")
+    zh, en_w, all_t = entities_in("鸡舍氨气读数达到 100 ppm 时出现角膜溃疡")
     if "氨气" not in zh:
         print(f"  ✗ 实体抽取失败: {zh}"); ok = False
+    # ★缺陷①回归护栏：中文实体**不得**混进英文实词列表
+    if any(not w.isascii() for w in en_w):
+        print(f"  ✗ 英文实词列表混入非 ASCII 项: {en_w}"); ok = False
     # 5) ★K（v2.10.5）学科中立：profile §7b 加载与覆盖
     emap_v, th_v, w_v = load_profile_entities("veterinary")
     if w_v is not None:
@@ -888,6 +975,11 @@ def cmd_from_md(argv):
     return 0
 
 
+# ★版本化稿名解析走 SSOT（scripts/_draft_paths.py）——与 build_manuscript /
+#   assemble_sections 同口径，避免三个脚本对「真实产出是哪一稿」给出不同答案。
+from _draft_paths import resolve_draft as _resolve_draft  # noqa: E402
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="R7 全文级引用核验器（包内固化版）")
     ap.add_argument("--work-root", help="WORK_ROOT")
@@ -907,10 +999,13 @@ def main() -> int:
     if not args.work_root:
         ap.error("--work-root 必填（或用 --self-test）")
     wr = Path(args.work_root).expanduser().resolve()
-    draft = wr / "章节" / args.chapter / "draft.md"
-    if not draft.is_file():
-        print(f"[ERROR] draft 不存在: {draft}", file=sys.stderr)
+    draft = _resolve_draft(wr / "章节" / args.chapter)
+    if draft is None:
+        print(f"[ERROR] draft 不存在: {wr / '章节' / args.chapter}/draft.md "
+              f"（亦无 draft_R*.md 版本化稿）", file=sys.stderr)
         return 2
+    if draft.name != "draft.md":
+        print(f"[INFO] 使用版本化稿: {draft.name}", file=sys.stderr)
 
     global CHAPTER
     CHAPTER = args.chapter
