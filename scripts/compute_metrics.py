@@ -41,6 +41,11 @@ from trace_schema import is_success  # noqa: E402
 # ★P2-1 ③：读端三态契约——文件不存在=合法缺席（None）；
 #   读不出=抛 ReadError，绝不降级成「空 trace」假绿。
 from _common import ReadError, read_text  # noqa: E402 — scripts 同目录
+# ★版本化稿名（draft_R*.md）的定位与排序键由 scripts/_draft_paths.py 独家持有
+#   （唯一 SSOT）。本模块此前自持一份 `_draft_version_key` + glob + sorted，
+#   是批次五收口时漏掉的**第四个**旁路执行体 ⇒ 同一口径两个实现，
+#   改 SSOT 时本处不会跟着改（漂移源）。现统一走 `resolve_draft`。
+from _draft_paths import resolve_draft  # noqa: E402 — scripts 同目录（稿名 SSOT）
 
 # C1（2026-11-16）：数据标签判据的 3 个**常量正则**外提到模块级，只编译一次。
 # 此前它们在 _product_quality 的逐章循环内每章重编译——虽因 re 内部缓存实测
@@ -427,15 +432,6 @@ def _read_protocol_eval(work_root: Path | None) -> dict | None:
     return out
 
 
-def _draft_version_key(name: str) -> tuple:
-    """`draft_R2.md` → (2,)；`draft_R10.md` → (10,)；非版本化 → (0,)。
-
-    纯数字排序，避免 `draft_R10.md` 被字符串序排在 `draft_R2.md` 之前。
-    """
-    m = re.search(r'draft_R(\d+)\.md$', name)
-    return (int(m.group(1)),) if m else (0,)
-
-
 def _product_quality(work_root: Path) -> dict | None:
     """整章产物质量三维度（C9）。数据不全 → 返回 None（N/A，不阻塞）。
 
@@ -476,17 +472,13 @@ def _product_quality(work_root: Path) -> dict | None:
         #   恒 N/A，连带「引用核验通过率」也算不出来（指标永久 N/A）。
         #   口径：稳定路径 `draft.md` 优先；缺则取版本化族 `draft_R*.md`
         #   中**最新**一版（R2 是当前稿，R1 已过期）。
-        draft = ch / 'draft.md'
-        draft_used = 'draft.md'
-        if not draft.is_file():
-            versioned = sorted(
-                (p for p in ch.glob('draft_R*.md') if p.is_file()),
-                key=lambda p: _draft_version_key(p.name))
-            if versioned:
-                draft = versioned[-1]
-                draft_used = draft.name
-            else:
-                continue
+        #   ★审计修复（2026-12-11）：本处原自持一份 `_draft_version_key` +
+        #   glob + sorted，是版本化稿名口径的第四个旁路执行体 ⇒ 改 SSOT
+        #   时本处不会跟着改（漂移源）。现统一走 `_draft_paths.resolve_draft`。
+        draft = resolve_draft(ch)
+        if draft is None:
+            continue
+        draft_used = draft.name
         text = draft.read_text(encoding='utf-8')
         entry: dict = {'chapter': ch.name, 'draft_used': draft_used}
 

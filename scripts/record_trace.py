@@ -114,8 +114,6 @@ def _is_known_phase(phase: str) -> bool:
         return phase in known
     except Exception:
         return True
-# 介入协议触发阈值（ADR-05 §5.2：同问题打回 ≥2 次；SSOT = pipeline §介入协议）
-REJECT_INTERVENTION_THRESHOLD = 2
 
 
 @guard_cli

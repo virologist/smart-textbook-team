@@ -164,6 +164,59 @@ class TestPhaseAware:
         assert CM._crit_phase("9.99") is None
 
 
+class TestPhaseSubsetDerivedFromSSOT:
+    """门禁 4 的相位子集必须与 progress.py 的 SSOT 保持一致（防漂移）。
+
+    ★为何是「测试守护」而不是运行时 import：
+      门禁 4 是 CI 关键路径。历史上 `protocol_eval.py` 正是因在严格
+      环境里 import 同目录模块失败（ModuleNotFoundError）导致 CI 红，
+      且该 OAuth token 无 `workflow` scope 改不了 CI ⇒ 教训是
+      **不在关键路径上新增 import 依赖**。故此处用测试做单向守卫：
+      子集与 SSOT 不一致时测试红，但不影响门禁 4 运行时。
+
+    ★口径：门禁 4 校验的是「书稿及其交付态」，书稿在 PRODUCE-R1 才存在，
+      故合法相位 = SSOT 中**书稿存在之后**的相位段（PRODUCE-R1 起），
+      且不含全书域（BOOK_*）相位——门禁 4 不判全书层。
+    """
+
+    def test_phase_subset_is_ordered_subsequence_of_ssot(self):
+        """子集必须是 SSOT 的**有序子序列**（顺序保持 + 元素都在 SSOT 内）。"""
+        import progress as PROG  # noqa: E402 — scripts 同目录
+
+        ssot = PROG.PHASE_ORDER
+        sub = CM.PHASE_ORDER
+        for p in sub:
+            assert p in ssot, f"门禁 4 相位子集含 SSOT 中不存在的相位：{p}"
+        assert [p for p in ssot if p in sub] == sub, (
+            f"门禁 4 相位子集顺序与 SSOT 不一致：\n  sub={sub}\n"
+            f"  ssot_filtered={[p for p in ssot if p in sub]}")
+
+    def test_phase_subset_starts_at_first_produce_phase(self):
+        """子集起点必须是 PRODUCE-R1（书稿存在之前门禁 4 无意义）。"""
+        assert CM.PHASE_ORDER[0] == "PRODUCE-R1", CM.PHASE_ORDER
+
+    def test_phase_subset_excludes_book_phases(self):
+        """子集不含全书域相位（门禁 4 不判全书层）。"""
+        for p in CM.PHASE_ORDER:
+            assert not p.startswith("BOOK_"), f"门禁 4 相位子集不应含全书域相位：{p}"
+
+    def test_every_ssot_phase_after_produce_r1_is_covered(self):
+        """SSOT 中 PRODUCE-R1 之后新增的相位必须被纳入子集。
+
+        这是本测试的核心价值：将来 progress.py 新增一个 PRODUCE/VERIFY 之间的
+        相位时，本例会红 ⇒ 提醒把新相位补进门禁 4 的 --phase 选项，
+        而不是让它静默缺失（argparse 会拒绝传入 ⇒ 调用方无从使用该相位）。
+        """
+        import progress as PROG  # noqa: E402 — scripts 同目录
+
+        ssot = PROG.PHASE_ORDER
+        start = ssot.index("PRODUCE-R1")
+        expected = [p for p in ssot[start:] if not p.startswith("BOOK_")]
+        assert CM.PHASE_ORDER == expected, (
+            "门禁 4 相位子集与 SSOT 派生结果不一致——SSOT 新增/调整了相位？\n"
+            f"  expected={expected}\n  actual  ={CM.PHASE_ORDER}")
+
+
 # ══════════════════════════════════════════════════════════════════════
 # ② 4.11 术语禁用词英文对照豁免
 # ══════════════════════════════════════════════════════════════════════

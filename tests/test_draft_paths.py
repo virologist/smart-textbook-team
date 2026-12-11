@@ -77,26 +77,40 @@ class TestVersionKey:
 
 
 class TestConsumersUseSSOT:
-    """三个消费方都不得回潮到硬编码 draft.md。"""
+    """所有消费方都不得回潮到硬编码 draft.md。"""
 
-    @pytest.mark.parametrize('rel', [
+    CONSUMERS = [
         'scripts/verify_citations_r7.py',
         'scripts/build_manuscript.py',
         'scripts/assemble_sections.py',
-    ])
+        # ★审计补录（2026-12-11）：批次五收口时漏掉的第四个旁路执行体——
+        # 本文件此前自持一份 `_draft_version_key` + glob + sorted，
+        # 与 SSOT 逐字相同 ⇒ 改 SSOT 时本处不跟着改（漂移源）。
+        'scripts/compute_metrics.py',
+    ]
+
+    @pytest.mark.parametrize('rel', CONSUMERS)
     def test_consumer_imports_ssot(self, rel):
         src = (PKG_ROOT / rel).read_text(encoding='utf-8')
         assert '_draft_paths' in src, f'{rel} 未引用版本化稿名 SSOT'
 
-    @pytest.mark.parametrize('rel', [
-        'scripts/verify_citations_r7.py',
-        'scripts/build_manuscript.py',
-        'scripts/assemble_sections.py',
-    ])
+    @pytest.mark.parametrize('rel', CONSUMERS)
     def test_consumer_has_no_hardcoded_draft_assignment(self, rel):
         src = (PKG_ROOT / rel).read_text(encoding='utf-8')
         for bad in ('draft = ch_dir / "draft.md"', "draft = ch_dir / 'draft.md'"):
             assert bad not in src, f'{rel} 仍硬编码：{bad}'
+
+    @pytest.mark.parametrize('rel', CONSUMERS)
+    def test_consumer_has_no_private_version_key_impl(self, rel):
+        """任何消费方都不得**自持**一份版本号排序键实现。
+
+        判据依据：唯一的排序键定义在 `_draft_paths.draft_version_key`。
+        消费方若自己写 `draft_R(\\d+)` 的解析，即为口径漂移源
+        （改 SSOT 时它不会跟着改 ⇒ 两套口径给出不同答案）。
+        """
+        src = (PKG_ROOT / rel).read_text(encoding='utf-8')
+        assert 'draft_R(\\d+)' not in src and "draft_R(\\d+)" not in src, \
+            f'{rel} 自持版本号排序键实现（应走 _draft_paths SSOT）'
 
 
 class TestNegativeControl:
