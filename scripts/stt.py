@@ -229,6 +229,17 @@ def cmd_gate(args: argparse.Namespace) -> int:
         return _run("check_cross_chapter.py",
                     ["--work-root", work_root, "--affected-from", affected, *extra])
 
+    if phase == "learn":
+        # ★P2-2（方案改动③）：check_gate 增「候补文件名合规」轻判据。
+        #   病灶：learn-protocol 只规定了写入路径，**没有任何机械执行点**
+        #   ⇒ 候补文件名不含 ch## 时无人拦截（与本仓老病同源：
+        #   「脚本存在但零执行点」）。
+        #   本相位把候选池合规检查接进生产 CLI，使门禁有真实触发路径。
+        if not work_root:
+            sys.stderr.write("[gate:learn] 需要 --work-root\n")
+            return 2
+        return _run("check_candidate_pool.py", ["--work-root", work_root])
+
     if phase == "consistency":
         return _run_consistency(args.root or ".")
 
@@ -276,7 +287,7 @@ def cmd_gate(args: argparse.Namespace) -> int:
 
     sys.stderr.write(
         f"[gate] 未知相位：{phase}"
-        "（支持 design/retrieve/produce/proofread/cross/consistency/governance）\n")
+        "（支持 design/retrieve/produce/proofread/cross/learn/consistency/governance）\n")
     return 2
 
 
@@ -302,6 +313,19 @@ def _check_advisory_gate(work_root: str, chapter: str, phase: str) -> int:
     return _run("check_advisory_disposition.py",
                 ["--work-root", work_root, "--chapter", chapter,
                  "--phase", phase or ""])
+
+
+def _write_injected_task(task_file: str, task_text: str, clause: str) -> str:
+    """把 NEED_INPUT 条款追加到任务包副本（不改原文件），返回临时文件路径。
+
+    ★ 原任务包**不被修改**——注入只发生在本次派单的临时副本上，
+      避免「派一次单就把任务包永久改掉」的副作用。
+    """
+    import tempfile
+    fd, tmp = tempfile.mkstemp(prefix='stt_taskpkg_', suffix='.md')
+    with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+        fh.write(task_text.rstrip() + "\n" + clause + "\n")
+    return tmp
 
 
 def cmd_spawn(args: argparse.Namespace) -> int:
@@ -330,14 +354,52 @@ def cmd_spawn(args: argparse.Namespace) -> int:
                       "或显式 --advisory-override --advisory-reason 说明例外。")
                 return 1 if rc == 1 else 2
 
-    base = ["--member", args.member, "--task-id", args.task_id, "--task-file", args.task_file]
+    # ── ★P2-4 改动③：任务包 5 项输入检查 + NEED_INPUT 条款注入 ──────────
+    #   协议 SSOT：references/clarification-protocol.md（人读）
+    #   机械 SSOT：scripts/_clarification.py（唯一机器可读副本）
+    task_file = args.task_file
+    tmp_injected = None
+    try:
+        task_text = ""
+        if task_file and os.path.isfile(task_file):
+            with open(task_file, encoding='utf-8') as fh:
+                task_text = fh.read()
+        if task_text.strip():
+            sys.path.insert(0, _HERE)
+            from _clarification import (  # noqa: E402 — 同目录 SSOT
+                build_need_input_clause, check_task_inputs,
+            )
+            _ci = check_task_inputs(task_text)
+            if not _ci['ok']:
+                _clause = build_need_input_clause(_ci['missing'])
+                print(f"\n=== P2-4 需求澄清前置检查 ===")
+                print(f"5 项输入缺 {len(_ci['missing'])} 项：{_ci['missing']}")
+                print("→ 已在任务包尾部注入 NEED_INPUT 条款（成员不得猜测式开工）")
+                tmp_injected = _write_injected_task(task_file, task_text, _clause)
+                task_file = tmp_injected
+            else:
+                print(f"\n=== P2-4 需求澄清前置检查 ===")
+                print(f"5 项输入齐备：{_ci['declared']}（跳过澄清，按协议 §2）")
+    except Exception as e:      # noqa: BLE001 — 闸门自身失效不得阻断派单
+        print(f"[spawn:clarification] 5 项输入检查未能执行（{type(e).__name__}: {e}）"
+              f"——按协议 §4 不猜测，但也不阻断派单（提示主理人人工确认）",
+              file=sys.stderr)
+
+    base = ["--member", args.member, "--task-id", args.task_id, "--task-file", task_file]
     if args.run_dir:
         base += ["--run-dir", args.run_dir]
     if args.check_task_package:
         base += ["--check-task-package"]
     if args.out:
         base += ["--out", args.out]
-    return _run("assemble_spawn_prompt.py", base)
+    try:
+        return _run("assemble_spawn_prompt.py", base)
+    finally:
+        if tmp_injected and os.path.isfile(tmp_injected):
+            try:
+                os.unlink(tmp_injected)
+            except OSError:
+                pass
 
 
 def cmd_net_words(args: argparse.Namespace) -> int:
@@ -356,7 +418,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     g = sub.add_parser("gate", help="按相位调用对应门禁脚本")
     g.add_argument("--phase", required=True,
-                   help="design/retrieve/produce/proofread/cross/consistency/governance")
+                   help="design/retrieve/produce/proofread/cross/learn/consistency/governance")
     g.add_argument("--work-root", help="WORK_ROOT 工作根目录")
     g.add_argument("--chapter", help="章节号，如 ch01")
     g.add_argument("--target", type=int, help="produce 门禁的目标净字数")

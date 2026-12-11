@@ -117,6 +117,119 @@ def validate_timing(rec: dict) -> list[str]:
     return problems
 
 
+# ── ★P2-1 ③：trace 读端版本化（补默认列 + 版本口径）────────────────────
+# 病灶（方案 P2-1「触发原因」）：
+#   `compute_metrics.load_traces()` 裸 `json.loads` 后原样返回，**不做字段
+#   补齐**；而 TRACE_FIELDS 定义了 30 个字段却**没有任何消费方** ⇒
+#   ① 旧 fixture 记录与新记录混在同一列表，下游 `.get('confidence_scaled')`
+#      拿到「键不存在」而非 None ⇒ **「字段缺失」与「老版本没这字段」无法区分**；
+#   ② SSOT 事实上悬空——字段清单的唯一事实源没人用。
+#
+# 契约：
+#   · 记录缺 `schema_version` ⇒ 视作 v1（历史版本，字段集更小）；
+#   · 读端按 TRACE_FIELDS **补齐缺失列**（填 None），不改已有值；
+#   · 补齐是**幂等**的：已补过的记录再补不产生变化。
+#
+# ⚠ 为什么不报错：历史 trace 是**取证资产**（不可变），读端必须能读旧版；
+#   「缺列」是版本差异，不是数据损坏。真损坏仍由读端三态契约
+#   （`_common.read_text` → ReadError）负责，不在这里混判。
+
+# ── ★P2-1 ③：trace 读端版本化（补默认列 + 版本口径）────────────────────
+# 病灶（方案 P2-1「触发原因」）：
+#   `compute_metrics.load_traces()` 裸 `json.loads` 后原样返回，**不做字段
+#   补齐**；而 TRACE_FIELDS 定义了 30 个字段却**没有任何消费方** ⇒
+#   ① 旧 fixture 记录与新记录混在同一列表，下游 `.get('confidence_scaled')`
+#      拿到「键不存在」而非 None ⇒ **「字段缺失」与「老版本没这字段」无法区分**；
+#   ② SSOT 事实上悬空——字段清单的唯一事实源没人用。
+#
+# 契约：
+#   · 记录缺 `schema_version` ⇒ 视作 v1（历史版本，字段集更小）；
+#   · 读端按 TRACE_FIELDS **补齐缺失列**（填 None），不改已有值；
+#   · 补齐是**幂等**的：已补过的记录再补不产生变化。
+#
+# ⚠ 为什么不报错：历史 trace 是**取证资产**（不可变），读端必须能读旧版；
+#   「缺列」是版本差异，不是数据损坏。真损坏仍由读端三态契约
+#   （`_common.read_text` → ReadError）负责，不在这里混判。
+
+#: v1 = 无 schema_version 的历史记录（字段集见 TRACE_FIELDS 的注释分层）
+SCHEMA_V1 = 1
+
+
+def schema_version_of(rec: dict) -> int:
+    """取记录的 schema 版本；缺失 ⇒ v1（历史版本）。"""
+    if not isinstance(rec, dict):
+        return SCHEMA_V1
+    v = rec.get('schema_version')
+    if v is None:
+        return SCHEMA_V1
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return SCHEMA_V1
+
+
+#: 数值型字段——**不补齐**（保持键缺席）
+#:
+#: 为什么（批次四自测实测到的回归）：
+#:   补齐把 `tokens_in` 填成 None 后，下游 `t.get('tokens_in', 0)` 返回 None
+#:   （键已存在 ⇒ 默认值失效）⇒ `None + None` 抛 TypeError
+#:   ⇒ `compute_metrics.compute()` 直接崩。
+#:
+#:   ⇒ 方案原文「缺失填 None 不报错」的落点必须**安全**：
+#:     数值型字段保持**键缺席**（`get(key, 0)` 默认值照常生效），
+#:     其余字段补 None（`.get(key)` 返回 None，符合「字段缺失」语义）。
+NUMERIC_FIELDS = frozenset({
+    'duration_ms', 'tokens_in', 'tokens_out', 'turns',
+    'routing_confidence', 'confidence',
+})
+
+
+def ensure_trace_fields(rec: dict) -> dict:
+    """按 TRACE_FIELDS 补齐缺失列，回填 schema_version。
+
+    补齐策略（按字段类型分档，见 NUMERIC_FIELDS 注释）：
+      · 数值型字段：**不补**（保持键缺席 ⇒ 下游 `get(key, 0)` 默认值生效）；
+      · 其余字段：补 None（`.get(key)` 返回 None ⇒「字段缺失」可区分）。
+
+    幂等：已有键的值**不被改动**（含显式的 None）。
+    返回**同一个 dict 对象**（原地补齐），便于链式调用。
+    """
+    if not isinstance(rec, dict):
+        return rec
+    for f in TRACE_FIELDS:
+        if f in rec or f in NUMERIC_FIELDS:
+            continue
+        rec[f] = None
+    if rec.get('schema_version') is None:
+        rec['schema_version'] = SCHEMA_V1
+    return rec
+
+
+def iter_trace_records(lines) -> tuple[list[dict], int]:
+    """逐行解析 trace 文本 + 补齐字段。返回 (记录列表, 坏行数)。
+
+    坏行只计数不抛异常——与既有 `load_traces` 口径一致（坏行是日志损坏，
+    计数供报告标注；不因单行坏掉而让整份指标计算崩掉）。
+    """
+    import json as _json
+    out: list[dict] = []
+    bad = 0
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            d = _json.loads(line)
+        except _json.JSONDecodeError:
+            bad += 1
+            continue
+        if not isinstance(d, dict):
+            bad += 1
+            continue
+        out.append(ensure_trace_fields(d))
+    return out, bad
+
+
 # ── outcome 枚举（唯一权威）──────────────────────────────────────────────
 # 归一化后的合法值。写入端强制归一，读端按归一后值比较。
 OUTCOME_VALUES = ('OK', 'PARTIAL', 'ERROR', 'BLOCKED', 'TIMEOUT',

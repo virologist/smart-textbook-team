@@ -32,6 +32,8 @@ v4 NUM 词表与摘要空格形态不一致 → 41352071 '80 %-100 %' 假阴性 
 ================================================================================
   python3 scripts/verify_citations_r7.py --work-root "$WORK_ROOT" --chapter ch_01
   python3 scripts/verify_citations_r7.py --self-test
+  # ★P2-3：消费 md 核验日志（人工逐字核验）⇒ 与联网模式同一份 r7_result.json
+  python3 scripts/verify_citations_r7.py from-md --work-root "$WORK_ROOT" --chapter ch08
 """
 from __future__ import annotations
 
@@ -631,6 +633,261 @@ def self_test() -> int:
     return 0 if ok else 1
 
 
+# ═══════════════════════ ★P2-3 md 形态消费（from-md）═══════════════════════
+#
+# 病灶（方案 P2-3「触发原因」）：
+#   examiner 产 `r3_verification_log.md`（人工可读、逐字证据充分），
+#   `verify_citations_r7.py` 产 `r7_result.json`（机器可读），
+#   两者**形态不兼容** ⇒ r7 长期空转、指标「引用核验通过率」永久 N/A。
+#
+# 本段把 md 形态**归一**成与联网模式**逐条同构**的 r7_result.json
+# ⇒ 同一份 SSOT JSON，双轨统一，指标可计算。
+
+RE_MD_PMID = re.compile(r"PMID\s*[:：]?\s*(\d{5,9})")
+RE_MD_DOI = re.compile(r"(10\.\d{4,5}/[^\s，,；;）)\]]+)")
+RE_MD_YEAR = re.compile(r"(1[89]\d{2}|20\d{2})")
+RE_MD_POS = re.compile(r"§\s*(\d+)\s*行\s*(\d+)")
+
+#: 判定关键词（按优先级：失败 > 部分 > 通过）
+_KW_FAIL = ("核验失败", "不通过", "FAIL", "不支持")
+_KW_PART = ("部分支持", "待核实")
+_KW_PASS = ("核验通过", "PASS", "通过")
+
+#: 统计行交叉校验：统计：核验 7 / 通过 7 / 失败 0 / 待核实 0
+RE_MD_STATS = re.compile(
+    r"核验\s*(\d+)\s*[/|]\s*通过\s*(\d+)\s*[/|]\s*失败\s*(\d+)"
+    r"\s*[/|]\s*待核实\s*(\d+)")
+
+
+def _md_tables(text):
+    """把 md 拆成表格块：[(表头 cells, [数据行 cells]), ...]。
+
+    只保留**含明确结论列**（表头含「结论」或「结果」）的表块——
+    否则 round*_report.md 里的「PMID | 检索产物位置 | 一致性」表
+    会被误当成核验结论表（那些行没有 PASS/FAIL 语义）。
+    """
+    blocks, cur = [], []
+    for raw in text.splitlines():
+        s = raw.strip()
+        if s.startswith("|") and s.count("|") >= 2:
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if cells and all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c):
+                continue  # 分隔行
+            cur.append(cells)
+        else:
+            if cur:
+                blocks.append(cur)
+            cur = []
+    if cur:
+        blocks.append(cur)
+
+    out = []
+    for rows in blocks:
+        if not rows:
+            continue
+        header = rows[0]
+        has_verdict_col = any(("结论" in h) or ("结果" in h) for h in header)
+        if not has_verdict_col:
+            continue
+        out.append((header, rows[1:]))
+    return out
+
+
+def _verdict_cols(header):
+    """定位「结论」/「结果」列下标（找不到返回 None）。"""
+    for i, h in enumerate(header):
+        if "结论" in h:
+            return i
+    for i, h in enumerate(header):
+        if "结果" in h:
+            return i
+    return None
+
+
+def _classify(cell_text, whole_row):
+    """判 verdict。优先看结论列；结论列无关键词时退回整行。
+
+    返回 (verdict|None, is_theme_mismatch)。
+    """
+    # 主题错配只在结论/结果列判定，且排除「无主题错配」这类否定表述
+    theme_mismatch = ("主题错配" in cell_text
+                      and "无主题错配" not in cell_text)
+    for text in (cell_text, whole_row):
+        if not text:
+            continue
+        if any(k in text for k in _KW_FAIL):
+            v = ("不支持（主题错配）" if theme_mismatch
+                 else "不支持（核验未通过）")
+            return v, theme_mismatch
+        if any(k in text for k in _KW_PART):
+            return "部分支持（待核实）", theme_mismatch
+        if any(k in text for k in _KW_PASS):
+            return "支持", theme_mismatch
+    return None, theme_mismatch
+
+
+def parse_md_verification(text):
+    """解析 md 核验记录 → list[dict]（与联网模式逐条同构）。
+
+    每条：pmid / verdict / line / title / journal / year / doi / source。
+    """
+    records = []
+    for header, rows in _md_tables(text):
+        vcol = _verdict_cols(header)
+        for cells in rows:
+            row_text = " ".join(cells)
+            m = RE_MD_PMID.search(row_text)
+            if not m:
+                continue
+            pmid = m.group(1)
+            cell_text = cells[vcol] if (vcol is not None and vcol < len(cells)) else ""
+            verdict, theme_mm = _classify(cell_text, row_text)
+            if verdict is None:
+                # 结论列无明确结论 ⇒ 不计入统计（避免把「出处核对表」当核验结论）
+                continue
+            pos = RE_MD_POS.search(row_text)
+            line = int(pos.group(2)) if pos else 0
+            sec = pos.group(1) if pos else ""
+            doi = ""
+            md = RE_MD_DOI.search(row_text)
+            if md:
+                doi = md.group(1).rstrip(".,;，；")
+            year = ""
+            my = RE_MD_YEAR.search(row_text)
+            if my:
+                year = my.group(1)
+            journal = ""
+            if my:
+                head = row_text[:my.start()]
+                # 「核验通过（Pathogens 2020, 10.3390/...）」→ 刊名取年份前部分
+                for sep in ("（", "(", "，", ","):
+                    if sep in head:
+                        head = head.rsplit(sep, 1)[-1]
+                        break
+                journal = head.strip(" ,;（）()")
+            records.append({
+                "pmid": pmid,
+                "verdict": verdict,
+                "line": line,
+                "section": sec,
+                "claim": "",
+                "title": "",
+                "journal": journal,
+                "year": year,
+                "doi": doi,
+                "source": "md",
+                "theme_mismatch": theme_mm,
+            })
+    return records
+
+
+def _find_md_source(chapter_dir: Path, explicit: str | None):
+    """定位 md 核验源：显式路径 > r3_verification_log.md > 最新 round*_report.md。"""
+    if explicit:
+        p = Path(explicit).expanduser()
+        return (p if p.is_absolute() else chapter_dir / p)
+    p = chapter_dir / "review" / "r3_verification_log.md"
+    if p.is_file():
+        return p
+    reps = sorted((chapter_dir / "review").glob("round*_report.md"))
+    if reps:
+        def _verkey(p):
+            m = re.search(r"round(\d+)", p.name)
+            return int(m.group(1)) if m else 0
+        return sorted(reps, key=_verkey)[-1]
+    return None
+
+
+def summarize(records, source_label):
+    """聚合统计（方案 P2-3 回采字段）。"""
+    total = len(records)
+    support = sum(1 for r in records if r["verdict"] == "支持")
+    unsupport = sum(1 for r in records if r["verdict"].startswith("不支持"))
+    partial = sum(1 for r in records if r["verdict"].startswith("部分支持"))
+    theme_mm = sum(1 for r in records if r.get("theme_mismatch"))
+    return {
+        "总数": total,
+        "支持": support,
+        "不支持": unsupport,
+        "部分支持": partial,
+        "主题错配": theme_mm,
+        "来源": source_label,
+        "通过率": round(support / total, 4) if total else None,
+    }
+
+
+def cmd_from_md(argv):
+    """`from-md` 子命令：消费 md 核验日志 ⇒ 产 r7_result.json（SSOT 同构）。"""
+    ap = argparse.ArgumentParser(
+        prog="verify_citations_r7.py from-md",
+        description="★P2-3：消费 md 核验日志（r3_verification_log.md / round*_report.md）"
+                    "⇒ 产统一 r7_result.json")
+    ap.add_argument("--work-root", required=True, help="WORK_ROOT")
+    ap.add_argument("--chapter", default="ch_01", help="章号，如 ch08")
+    ap.add_argument("--md", default=None,
+                    help="md 核验日志路径（默认 章节/{ch}/review/r3_verification_log.md，"
+                         "缺省回退最新 round*_report.md）")
+    ap.add_argument("--out", default=None, help="r7_result.json 输出路径")
+    ap.add_argument("--summary-out", default=None,
+                    help="聚合统计 sidecar 路径（默认与 r7_result.json 同目录 r7_summary.json）")
+    ap.add_argument("--source-label", default="r3-md(人工核验日志)",
+                    help="来源标签（写入聚合统计）")
+    args = ap.parse_args(argv)
+
+    wr = Path(args.work_root).expanduser().resolve()
+    chapter_dir = wr / "章节" / args.chapter
+    md_path = _find_md_source(chapter_dir, args.md)
+    if md_path is None or not md_path.is_file():
+        print(f"[ERROR] md 核验日志不存在：{md_path}", file=sys.stderr)
+        print("        （默认查找 章节/{ch}/review/r3_verification_log.md）",
+              file=sys.stderr)
+        return 2
+    try:
+        text = md_path.read_text(encoding="utf-8")
+    except OSError as e:
+        print(f"[ERROR] md 核验日志读不出：{e}", file=sys.stderr)
+        return 2
+
+    records = parse_md_verification(text)
+    if not records:
+        print(f"[WARN] {md_path} 未解析出任何核验结论——不得据此判「通过」",
+              file=sys.stderr)
+        return 1
+
+    out_path = (Path(args.out) if args.out
+                else chapter_dir / "review" / "r7_result.json")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(records, ensure_ascii=False, indent=2),
+                        encoding="utf-8")
+
+    summary = summarize(records, args.source_label)
+    # 统计行交叉校验（fail-closed：与 md 自报统计不一致 ⇒ 显式告警）
+    ms = RE_MD_STATS.search(text)
+    if ms:
+        declared_total = int(ms.group(1))
+        if declared_total != summary["总数"]:
+            print(f"[WARN] 条数与 md 自报统计不一致："
+                  f"解析 {summary['总数']} vs 自报 {declared_total}——"
+                  f"请检查表格格式（该告警不阻塞，但结果不可直接采信）",
+                  file=sys.stderr)
+        summary["md_declared_total"] = declared_total
+        summary["md_declared_pass"] = int(ms.group(2))
+
+    sum_path = (Path(args.summary_out) if args.summary_out
+                else out_path.parent / "r7_summary.json")
+    sum_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2),
+                        encoding="utf-8")
+
+    print(f"⇒ {args.chapter} from-md 解析 {len(records)} 条核验记录")
+    print(f"   来源：{md_path}")
+    for k in ("总数", "支持", "不支持", "部分支持", "主题错配"):
+        print(f"   {k}: {summary[k]}")
+    print(f"   通过率: {summary['通过率']}")
+    print(chr(10) + "→ " + str(out_path))
+    print("→ " + str(sum_path))
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="R7 全文级引用核验器（包内固化版）")
     ap.add_argument("--work-root", help="WORK_ROOT")
@@ -728,4 +985,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # ★P2-3：`from-md` 子命令（argv 分派，不破坏既有 --work-root 调用形态）
+    if len(sys.argv) > 1 and sys.argv[1] == "from-md":
+        sys.exit(cmd_from_md(sys.argv[2:]))
     sys.exit(main())

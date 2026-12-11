@@ -54,6 +54,38 @@ version: 2.1.0
   status: OPEN         # 解决后就地改 RESOLVED + 补 resolution 字段
 ```
 
+#### 路径与文件名模板校验（★P2-2 强制，机械判据）
+
+候补条目必须**同时**满足路径、文件名、字段三项约束，否则**不得**声称「已记入候补池」：
+
+| 项 | 规范 | 说明 |
+|---|---|---|
+| 目录 | `学习/候补/` | 禁止拼音残留目录（`学习/le候补/` → `学习/候补/`） |
+| 文件名 | `{YYYY-MM-DD}_{章节归属}_{主题}_候补.yaml` | 日期必填；章节归属 = `ch##` 或 `self-evo` |
+| 字段 | `chapter:` 必填 | 值必须与文件名中的章节归属**逐字一致** |
+
+**章节归属取值**（与 `scripts/check_candidate_pool.py` 的 `RE_CHAPTER_TOKEN` 同源）：
+- `ch##`（两位数字）—— 归属真实章节，如 `ch08`
+- `self-evo` —— **协议级/自我进化留档**（跨章节的规则缺口，SKILL §3）
+  ⇒ 协议级候补**必须**写 `self-evo`，不得硬凑一个 `ch##`。
+
+**机械校验**（SSOT：`scripts/check_candidate_pool.py`）：
+
+```bash
+python3 scripts/check_candidate_pool.py --work-root "$WORK_ROOT"
+# 退出码：0 全部 PASS / 1 存在 FAIL / 2 输入缺失或判据自身失效
+```
+
+**历史遗留条目迁移**（一次性脚本，默认 dry-run）：
+
+```bash
+python3 scripts/migrate_candidate_pool.py --work-root "$WORK_ROOT"           # 预演
+python3 scripts/migrate_candidate_pool.py --work-root "$WORK_ROOT" --apply   # 执行
+```
+
+迁移只做三件事：目录改名、文件名补章节归属前缀、补/修正 `chapter:` 字段。
+**不删文件**；文件名不合模板的条目会被跳过并提示人工处理。
+
 ## learn_v2：机械触发（指标 → 候补）
 
 > 这一节是 v2 的核心。**不再依赖主理人「想起来要总结」**——指标越界是机械信号。

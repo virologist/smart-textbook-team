@@ -34,7 +34,13 @@ from pathlib import Path
 
 from _profile_loader import read_discipline, load_section7
 # ── 2026-11-04 诊断 P0-1/C2/H1/H2/H3：口径统一到 trace_schema SSOT ──
-from trace_schema import is_success
+# ★P2-1 ③：同时以模块别名引入 trace_schema（读端版本化：
+#   iter_trace_records / ensure_trace_fields / schema_version_of）
+import trace_schema as tsc  # noqa: E402 — scripts 同目录
+from trace_schema import is_success  # noqa: E402
+# ★P2-1 ③：读端三态契约——文件不存在=合法缺席（None）；
+#   读不出=抛 ReadError，绝不降级成「空 trace」假绿。
+from _common import ReadError, read_text  # noqa: E402 — scripts 同目录
 
 # C1（2026-11-16）：数据标签判据的 3 个**常量正则**外提到模块级，只编译一次。
 # 此前它们在 _product_quality 的逐章循环内每章重编译——虽因 re 内部缓存实测
@@ -57,23 +63,30 @@ def load_traces(work_root: Path) -> tuple[list[dict], int]:
 
     2026-11-04 H3：坏行原先被静默 `continue` 丢弃——指标分母被动变小，
     且无法区分「任务少」与「日志坏了」。现返回坏行计数供报告标注。
+
+    ★P2-1 ③（2026-12-11）：接入版本化读端
+      · 旧版本 trace（无 schema_version）**按 TRACE_FIELDS 补齐缺失列**
+        （填 None，不报错）⇒ 下游 `.get('confidence_scaled')` 拿到 None
+        而不是「键不存在」，「字段缺失」与「老版本没这字段」可区分；
+      · 记录补 `schema_version`（缺失 ⇒ v1）⇒ compute() 可按版本选口径；
+      · 读端改走 `_common.read_text()` 三态契约（文件不存在 = 合法缺席；
+        读不出 = ReadError，绝不降级成「空 trace」假绿）。
+
+    ⚠ 坏行只计数不抛异常：单行日志损坏不应让整份指标计算崩掉；
+      但**整个文件读不出**必须显式上抛（那是环境故障，不是数据问题）。
     """
     trace_file = work_root / '运行态' / 'trace.jsonl'
     if not trace_file.exists():
         return [], 0
-    out = []
-    bad = 0
-    with open(trace_file, encoding='utf-8') as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                out.append(json.loads(line))
-            except json.JSONDecodeError:
-                bad += 1
-                continue
-    return out, bad
+    try:
+        text = read_text(trace_file)
+    except ReadError:
+        # 读端故障（权限/非 UTF-8）必须显式上抛——
+        # 降级成「空 trace」会让全部指标变 None 而无任何告警（假绿）。
+        raise
+    if text is None:
+        return [], 0
+    return tsc.iter_trace_records(text.splitlines())
 
 
 def compute(traces: list[dict], work_root: Path | None = None,
@@ -100,6 +113,11 @@ def compute(traces: list[dict], work_root: Path | None = None,
         'tokens_per_task': {},
         'by_task_type': {},
         'bad_lines': bad_lines,
+        # ★P2-1：无 trace 时同样给出版本分布键（消费方不必判存在性）
+        'schema_version_distribution': {},
+        'routing_confidence_median': None,
+        'routing_confidence_scale_known': None,
+        'routing_confidence_warn': None,
         'latency_by_phase': {},
         'latency_tasks': {},
         'product_quality': _product_quality(work_root) if work_root else None,
@@ -284,10 +302,53 @@ def compute(traces: list[dict], work_root: Path | None = None,
         cond_cov = None
         cond_note = '无 conditional-* 观测行——contract_check 尚未在工作区运行'
 
+    # ── ★P2-1（2026-12-11）：schema 版本分布 + 版本感知置信度口径 ──────
+    # 回采字段：schema_version 分布（方案 P2-1「回采字段」）
+    schema_dist = Counter(tsc.schema_version_of(t) for t in traces)
+
+    # 版本感知口径：v1 记录**可能**存 0-1 原始量纲（无 confidence_scaled 标记）；
+    # v2 记录统一 0-100（写端换算并置标记）。
+    # ⇒ 量纲不可判定时**显式告警**，不静默出一个跨版本不可比的数。
+    conf_vals = []
+    conf_scale_known = True
+    for t in traces:
+        raw = t.get('routing_confidence')
+        if raw is None:
+            continue
+        try:
+            v = float(raw)
+        except (TypeError, ValueError):
+            continue
+        scaled = t.get('confidence_scaled')
+        if scaled is None:
+            # 无标记 ⇒ 老版本记录：量纲不可判定
+            conf_scale_known = False
+            conf_vals.append(v)
+        elif scaled:
+            conf_vals.append(v)          # 已换算（0-100）
+        else:
+            conf_vals.append(v)          # 原生 0-100
+    conf_median = statistics.median(conf_vals) if conf_vals else None
+    conf_warn = None
+    if not conf_scale_known:
+        conf_warn = (
+            '路由置信度量纲不可判定：存在无 confidence_scaled 标记的记录'
+            '（schema v1 及更早）——其 routing_confidence 可能是 0-1 原始值，'
+            '与 v2 的 0-100 不可直接比较。跨版本比较前需先按版本归一。')
+    elif conf_vals and max(conf_vals) <= 1.0 and len(conf_vals) > 0:
+        # 全部标了 False（原生）却 ≤1 ⇒ 说明写端未换算（异常）
+        conf_warn = (
+            f'路由置信度量纲异常：全部记录标 confidence_scaled=False 但最大值 '
+            f'仅 {max(conf_vals)}（0-100 量纲下应为 0-100）——疑似写端未换算。')
+
     return {
         'total_traces': len(traces),
         'total_tasks': len(by_task),
         'has_estimated_tokens': any(t.get('estimated') for t in traces),
+        'schema_version_distribution': dict(schema_dist),
+        'routing_confidence_median': conf_median,
+        'routing_confidence_scale_known': conf_scale_known,
+        'routing_confidence_warn': conf_warn,
         'spawn_total': spawn_total,
         'spawn_ok': spawn_ok,
         'dispatch_hit_rate': dispatch_hit_rate,
@@ -366,6 +427,15 @@ def _read_protocol_eval(work_root: Path | None) -> dict | None:
     return out
 
 
+def _draft_version_key(name: str) -> tuple:
+    """`draft_R2.md` → (2,)；`draft_R10.md` → (10,)；非版本化 → (0,)。
+
+    纯数字排序，避免 `draft_R10.md` 被字符串序排在 `draft_R2.md` 之前。
+    """
+    m = re.search(r'draft_R(\d+)\.md$', name)
+    return (int(m.group(1)),) if m else (0,)
+
+
 def _product_quality(work_root: Path) -> dict | None:
     """整章产物质量三维度（C9）。数据不全 → 返回 None（N/A，不阻塞）。
 
@@ -400,11 +470,25 @@ def _product_quality(work_root: Path) -> dict | None:
     n_label_total = n_label_ok = 0
 
     for ch in chapters:
+        # ★P2-3 连带修复：稿定位与 P1-2 的「版本化产物」语义对齐。
+        #   旧写法只认 `draft.md`；真实运行产物是 `draft_R2.md`
+        #   （`must_produce_patterns` 登记的版本化路径）⇒ 整章产物质量
+        #   恒 N/A，连带「引用核验通过率」也算不出来（指标永久 N/A）。
+        #   口径：稳定路径 `draft.md` 优先；缺则取版本化族 `draft_R*.md`
+        #   中**最新**一版（R2 是当前稿，R1 已过期）。
         draft = ch / 'draft.md'
+        draft_used = 'draft.md'
         if not draft.is_file():
-            continue
+            versioned = sorted(
+                (p for p in ch.glob('draft_R*.md') if p.is_file()),
+                key=lambda p: _draft_version_key(p.name))
+            if versioned:
+                draft = versioned[-1]
+                draft_used = draft.name
+            else:
+                continue
         text = draft.read_text(encoding='utf-8')
-        entry: dict = {'chapter': ch.name}
+        entry: dict = {'chapter': ch.name, 'draft_used': draft_used}
 
         # ① 结构完整率：5 类必备段各自存在即 +1
         #    （章标题 / ≥1 节标题 / 图表位或图表 / 习题位 / 参考文献）
@@ -506,6 +590,14 @@ def _product_quality(work_root: Path) -> dict | None:
 def render(m: dict) -> str:
     lines = ['=' * 60, '智能体团队 5 项关键指标', '=' * 60]
     lines.append(f'总 trace 数: {m["total_traces"]}  |  任务数(按 task_id 去重): {m["total_tasks"]}')
+    # ── ★P2-1（2026-12-11）：schema 版本分布（回采字段）──
+    _svd = m.get('schema_version_distribution') or {}
+    if _svd:
+        _sv = '  '.join(f'v{k}={v}' for k, v in sorted(_svd.items()))
+        lines.append(f'trace schema 版本分布: {_sv}')
+    _ccw = m.get('routing_confidence_warn')
+    if _ccw:
+        lines.append(f'  ⚠ {_ccw}')
     lines.append('')
     lines.append('[1] 分派命中率 (末态 OK 任务 / 派发任务——按 task_id 去重,重试不双扣)')
     if m['dispatch_hit_rate'] is not None:
@@ -590,7 +682,8 @@ def render(m: dict) -> str:
                      + (f'{cr:.3f}  门槛 ≥{th["citation_pass_rate"]:.2f}  '
                         f'{"✓ PASS" if cr >= th["citation_pass_rate"] else "✗ FAIL"}' if cr is not None else 'N/A(无审查报告)'))
         for c in pq['chapters']:
-            lines.append(f'      - {c["chapter"]}: 结构 {c["structure"]} | 标签 {c["labels"]} | 核验 {c["citation_pass"]}')
+            _du = f'（稿 {c["draft_used"]}）' if c.get('draft_used') else ''
+            lines.append(f'      - {c["chapter"]}{_du}: 结构 {c["structure"]} | 标签 {c["labels"]} | 核验 {c["citation_pass"]}')
     else:
         lines.append('    N/A（工作区无 章节/ 产物，不阻塞）')
 

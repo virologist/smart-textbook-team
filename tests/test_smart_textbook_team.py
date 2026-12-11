@@ -805,6 +805,13 @@ def check_executability(ck, expert_dir):
              "渲染 FAIL 却不影响退出码 = 红灯不阻塞")
 
     # F35a: 目录名不得含拼音残留（学习/le候补 → 学习/候补）
+    # ★判据加固（批次四收尾，2026-11-11）：原实现只扫 .md **正文里的字面量**，
+    # 不扫真实目录名 ⇒ 真实残留目录「不出现」时也能全绿（假绿）。
+    # 本次改为两段式：
+    #   ① 目录扫描：真目录名含 le候补 ⇒ 直接 FAIL（这一段不可豁免，不可豁免）
+    #   ② 正文扫描：仅当该 .md 位于**残留目录**内才判 FAIL；
+    #      独立的规范说明文档（如 SKILL.md）引用旧拼写属于文档叙述，不算残留。
+    #   方向标记豁免（le候补 → 候补）保留。
     typo = []
     for dirpath, dirnames, filenames in os.walk(expert_dir):
         dirnames[:] = [d for d in dirnames if d != ".git"]
@@ -815,10 +822,17 @@ def check_executability(ck, expert_dir):
         # 静态契约、学科中立、链接核验扫到」纪律同口径。
         if os.path.basename(dirpath) == "tests":
             dirnames[:] = [d for d in dirnames if d != "fixtures"]
+        for d in list(dirnames):
+            if "le候补" in d:
+                typo.append(os.path.relpath(os.path.join(dirpath, d), expert_dir))
         for fn in filenames:
             if fn.endswith(".md"):
                 try:
                     content = open(os.path.join(dirpath, fn), encoding="utf-8").read()
+                    # 只有落在残留目录内的文档才算残留；库外规范说明文档不计
+                    in_legacy_dir = "le候补" in os.path.relpath(dirpath, expert_dir)
+                    if not in_legacy_dir:
+                        continue
                     # 排除勘误说明行（「le候补」→「候补」的方向记录不算残留）
                     live = "\n".join(ln for ln in content.splitlines()
                                      if "le候补" in ln and "→" not in ln)
