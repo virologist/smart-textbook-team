@@ -3,6 +3,27 @@
 > 跟踪每个 skill 的版本演进、变更条目、兼容性说明、触发词增删。
 > 起始版本：evo-11（团队 v2.0.0）；维护人：team-lead（糜编澜）
 
+## 团队级 v2.23.0（2026-12-11）
+
+**Skill 正文**：本轮有 **2 个 skill 正文变更**，其余保持不动。
+
+- **learn-protocol**：`SKILL.md` §3 新增「路径与文件名模板校验（★P2-2 强制，
+  机械判据）」小节——目录 / 文件名 / `chapter:` 字段三项约束表 +
+  章节归属取值（`ch##` 或 `self-evo`）+ 机械校验命令 + 历史迁移命令。
+  frontmatter `version` 未改（属条款补充，非能力变更；版本漂移由 T6b 守护，
+  如后续需要独立发版再单独 bump）。
+- **task-router**：`SKILL.md` 未改正文。路由量纲修复落在执行体
+  （`record_trace.py` 的 `confidence_scaled` 归一化）与评测器
+  （`protocol_eval.py` 的 `routing-scale-consistency` 组件），
+  属判据层修复，不动 skill 声明。
+- citation-verify v1.10.0（不变）——`verify_citations_r7.py` 的 `from-md`
+  子命令与三处判据修复属**执行体**变更，`SKILL.md` 正文未改。
+- textbook-pipeline-workflow v1.7.0（不变）
+
+**新增 references（非 skill 正文，不计入 skill 版本）**：
+- `references/clarification-protocol.md` —— 需求澄清协议 SSOT（P2-4）
+- `references/member-contracts.json` —— 增 `must_produce_patterns`（P1-2）
+
 ## 团队级 v2.22.2（2026-12-09）
 
 **Skill 正文**：**本轮无 skill 升版**。R-01/R-02 批次未改动任何 `skills/*/SKILL.md` 正文

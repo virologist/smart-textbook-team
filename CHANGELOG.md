@@ -3,6 +3,173 @@
 All notable changes to **smart-textbook-team** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.23.0] — 2026-12-11 ★v2.22.2 审计整改全量实施（P0-1~P2-4，5 批次）
+
+> 本轮按《诊断与重构方案》把 14 项审计发现**全部落地**：P0 基座止血 5 项、
+> P1 契约/黑板/派单闭环 5 项、P2 Schema/规范/双轨收口 4 项，外加验收期实测
+> 暴露的 3 类判据自身缺陷。
+> 总病灶一句话：**协议层定义了状态义务，但没有机械执行体去校验义务是否被履行**。
+> 本轮为每一条义务补上执行体、SSOT 与负向护栏。
+
+### Added
+
+- **P0-1｜标签语法 SSOT（`scripts/_label_syntax.py`，447 行）**
+  标签语法与可检索锚的唯一定义源。此前 6 个消费方各自手抄正则，
+  同一语法在不同脚本里判定不一致（真实稿 `[实：PMID:…]` 在主形态下命中 0 处）。
+  6 个消费方全部改为 import SSOT。
+- **P0-2｜路由量纲一致性与 schema 版本化**
+  - `record_trace.py`：`0 < confidence ≤ 1` 自动 ×100 并标 `confidence_scaled: true`
+    （此前 8/8 历史 trace 写 0.85–0.95，与 router §2 声明的 0-100 量纲相反
+    ⇒ 路由准确率不可计算）；
+  - `protocol_eval.py` 新增 `routing-scale-consistency` 组件；
+  - `trace_schema.py` 补齐 29 字段（`estimated`/`timing_degraded`/`reasoning_chain`/
+    `divergence` 等写端会写、SSOT 不认的列）。
+- **P1-3｜黑板脚本化推进与对账**
+  - `scripts/_blackboard.py`（316 行）：`ARTIFACT_KEYS` 固定六个键名
+    （`design`/`retrieval`/`draft`/`review`/`figures`/`assessment`），版本进值不进键
+    （此前 `draft` → `draft_r1` 漂移使黑板不可机读）；`patch_blackboard()`
+    **先落盘 diff 再写黑板**；原子写；
+  - `scripts/blackboard_reconcile.py`（347 行）：对账 tokens / gates / phase 三面，
+    任一不一致即 exit 1（fail-closed）；
+  - `scripts/init_chapter.py`（156 行）：章节初始化，消除「主理人手工补建黑板」；
+  - `scripts/record_trace.py` 新增 `--blackboard-patch`。
+- **P1-4｜治成员静默退出**
+  - `assemble_spawn_prompt.py` 任务包尾部强制注入「开工三件套（3 步内先落盘骨架）」
+    （实测：历史 spawn 产物命中数 0 → 重新生成命中 3）；
+  - `scripts/silent_exit_detector.py`（220 行）+ E1 重试模板固化；
+  - `quality-examiner` 首轮 `timeout_budget_s` 收紧为 300s + T+90s 产物存在性检测。
+- **P1-5｜advisory 强制消费**
+  - `scripts/_advisories.py`（204 行）：`review/advisories.jsonl` 台账；
+  - `scripts/check_advisory_disposition.py`（156 行）：下一轮派单前强制检查
+    未处置 advisory（按 `:` 取前缀归一化 `action`，避免 `已派:gap-retrieval` 误判）；
+  - `record_trace.py` 新增 `--advisory-disposition`。
+- **P2-2｜LEARN 候补池路径与命名规范化**
+  - `scripts/check_candidate_pool.py`（190 行）：C1.1 目录名 / C1.2 文件名模板 /
+    C1.3 `chapter:` 字段一致三项判据；C1.3 **独立检查**（不依赖 C1.2 命中，
+    否则不合规文件名被 `continue` 跳过 ⇒ 缺字段的 yaml 被判「一致」假绿）；
+    章节归属合法值 `ch##` 或 `self-evo`；
+  - `scripts/migrate_candidate_pool.py`（276 行）：一次性历史迁移，默认 dry-run，
+    单趟执行（补字段 → 改名落规范目录），避免「先搬目录再按旧路径找源文件」的
+    半迁移；
+  - `stt.py gate --phase learn` 接线；`learn-protocol/SKILL.md` 补模板校验条款。
+- **P2-3｜引用核验 md ⇄ json 双轨统一**
+  - `verify_citations_r7.py` 新增 `from-md` 真子命令（argv 分派，不破坏既有形态）：
+    消费 `r3_verification_log.md` 产出统一 `r7_result.json`（**保持 list 契约**，
+    下游 `compute_metrics` / `build_manuscript` 零改动）+ `r7_summary.json`
+    （聚合统计 sidecar，不污染 list 形态）；
+  - 表格隔离：只解析**表头含「结论」或「结果」**的 md 表格，避免把
+    「PMID | 检索产物位置 | 一致性」误当核验结论表。
+- **P2-4｜需求澄清协议扩到全部成员**
+  - `references/clarification-protocol.md`（93 行）：5 项输入 SSOT
+    （教材名与学段 / 教学时数 / 字数目标 / 知识域清单 / 读者已有基础）+
+    跳过规则 + `NEED_INPUT` 出口；
+  - `scripts/_clarification.py`（187 行）：判定 SSOT，占位符（`TBD`/`待定`/`<...>`/
+    `按常规`）一律判未给出；
+  - `stt.py spawn`：缺项 ⇒ 向**临时副本**注入 NEED_INPUT 条款（原任务包不动，
+    临时文件用后即删）；
+  - 9 个成员 MD 各加统一澄清前置条款；修正 `team-lead` 双漂移
+    （frontmatter 5→8 成员；职责表四轮→五轮审查）。
+- **`scripts/_draft_paths.py`（70 行）｜版本化稿名解析唯一 SSOT**
+  最终验收实测暴露：`verify_citations_r7.py` / `build_manuscript.py` /
+  `assemble_sections.py` 三处各自硬编码 `章节/{ch}/draft.md`，而协议规定
+  PRODUCE-R2 的真实产物名是 `draft_R2.md` ⇒ V3 装配失败、V4 exit 2
+  ⇒ 三个脚本对「真实产出是哪一稿」给出不同答案。统一走 SSOT
+  （优先 `draft.md`，否则取 `draft_R*.md` 最大版本号）。
+
+### Fixed
+
+- **P0-3｜门禁 3.3 的 G3.4a/c 对真实稿恒 FAIL**
+  `check_gate_produce.py` 原判「每个图位都有对应图题注」——而图题注由
+  `visual-instructional-designer` 产于 VISUALIZE 相位，PRODUCE 稿天然只有
+  `[图 8-1：…]` 图表位 ⇒ 整章模式下恒 FAIL，`stt.py gate --phase produce`
+  对真实稿 exit 1。改为判「图表位与习题位**编号连续 + 格式合法**」。
+  同步修正 `NAMES` 判据名硬编码冲突。实测 V2：exit 1 → **exit 0**。
+- **P0-4｜门禁 4 对「尚未发生的交付态缺项」判 FAIL**
+  `check_manuscript.py` 新增 `--phase`：归属相位晚于当前相位的 FAIL 自动降级
+  为 WARN（detail 前缀「早跑豁免：」），区分「真缺陷」与「还没到那一步」。
+  连带：4.11 术语禁用词加英文对照豁免；4.12b 允许标识符存在于溯源表**或**
+  参考文献节任一即 PASS；装配脚本自动生成 `## 参考文献` 节与校稿结论。
+  实测 V3：FAIL 11 / WARN 5 / PASS 8 → **FAIL 3 / WARN 3 / PASS 23**。
+- **P0-5｜G3.1a 数据标签判据 4 处误报**
+  `find_untagged_data_lines` 排除图表位行、Markdown 表格行及 `_META_SECTION`
+  元信息段；判据名动态渲染；`veterinary.md` 补 §7 `trigger_whitelist`。
+  实测 V5：5 行命中（4 误报）→ **0 行**。
+- **P1-1｜`contract_check.py` 向历史 trace 写观测行（诊断工具污染取证底稿）**
+  默认只写 stdout，显式 `--emit-trace` 才落盘；新增 `--read-only`；
+  检测到 `.omc/e2e-*` 或 `学习/候补/` 特征时拒绝写入并告警。
+  实测 V7：多次运行后历史 trace 行数 **3/4/1 完全不变**。
+- **P1-2｜契约 `must_produce` 与真实产出路径冲突**
+  `member-contracts.json` 增 `must_produce_patterns`（如 `章节/{ch}/draft_R*.md`）；
+  校验升级为「文件存在 + `trace.artifacts` 声明 + `from` 匹配」三项齐备
+  （缺②③判「疑似」不 PASS）；补齐 `team-lead` 的 `must_produce`。
+  实测 V6：MISSING exit 2 → **PASS**。
+- **R7 判据自身三处假阳性/假阴性**（最终验收对真实工作区实测暴露，
+  证据 PMID 29911151 / PMC6003064）：
+  - ① `entities_in()` 返回 `(zh, zh+en)`——中文实体混入「英文实词」列表，
+    调用方用 `len(w) >= 5` 过滤 ⇒ **只含中文实体的主张恒判主题错配**。
+    改为三返回值 `(zh, en_words, all_terms)`，主题判定分层
+    （核心实体 → 中文实体 → 英文实词）；
+  - ② `num_hit()` 字面量比对，`76.80` vs `76.8` 尾零差异即漏检。
+    增 `_num_variants()` 尾零归一（只改书写形式，不改有效数字）；
+  - ③ 区间分隔符集 `[~～\-—至]` 既不含 U+2013「–」也不含英文 `to`/`and`/`or`
+    ⇒ 文献原文 "ranged from 76.80 to 84.41%" 两端数值全漏检。
+    抽 `_RANGE_SEP_ALT` SSOT，`NUM_RE`/`NUM_TIGHT`/`num_hit` 三处共用；
+    补「区间首项不挂单位」的匹配形态。
+  实测 V4：0 锚点「无事可核」→ 8 支持/1 错配 → **9 锚点 / 9 支持**。
+- **F35a 静态契约判据假阳性 + 假绿**
+  原实现只扫 `.md` **正文里的字面量**，不扫真实目录名 ⇒ ① 规范文档写
+  「禁止 `学习/le候补/`」被判为残留（假阳性）；② 真实残留目录「不出现」
+  时也能全绿（假绿）。改为两段式：① 目录扫描（真实目录名含 `le候补` ⇒
+  直接 FAIL，不可豁免）；② 正文扫描收窄为「仅残留目录内的 `.md` 才判 FAIL」。
+
+### Changed
+
+- **`compute_metrics.py` 版本化产物语义对齐**
+  原稿只认 `draft.md` ⇒ 真实产物 `draft_R2.md` 的整章产物质量恒 N/A。
+  改为优先 `draft.md`、否则取最大版本号，渲染层补「（稿 draft_R2.md）」审计标注；
+  同时接入 trace 读端版本化（schema 版本分布 + 量纲口径告警）。
+- **`trace_schema.py` 读端版本化（P2-1）**
+  `SCHEMA_VERSION = 2`；新增 `ensure_trace_fields()` / `schema_version_of()` /
+  `iter_trace_records()`。**数值型字段不补齐**（保持键缺席）——补齐填 `None`
+  会让下游 `t.get(key, 0)` 拿到 `None`（键已存在 ⇒ 默认值失效）
+  ⇒ `None + None` 抛 TypeError ⇒ `compute_metrics` 直接崩。
+  其余字段补 `None`（`.get(key)` 返回 `None` ⇒「字段缺失」可区分）。
+- `stt.py` 新增 `gate --phase learn`、`spawn` 前置 5 项输入检查。
+- 清理 `trace_schema.py` 中 `SCHEMA_V1` / `schema_version_of` 的重复定义
+  （后者静默覆盖前者，任一份被单独修改都会产生「看起来生效其实被覆盖」的幽灵行为）。
+
+### Verification
+
+- `tests/run_all.py`：16 机械门禁全 PASS + 静态契约 **330/330（1.000）** +
+  pytest **1017 passed / 3 skipped**（v2.22.2 基线 156 → +861）
+- **V1** 量纲一致性 `routing-scale-consistency` 8/8 不合规 → **7/7 + 8/8 合规**
+- **V2** `stt.py gate --phase produce` exit 1 → **exit 0**（G3 全 PASS）
+- **V3** `check_manuscript --strict` FAIL 11 → **FAIL 3**（余 3 项属 VISUALIZE
+  相位产物缺失，真实稿从未跑到该相位，非判据缺陷）
+- **V4** R7 0 锚点 → **9 锚点 / 9 支持**
+- **V5** G3.1a 命中 5 行（4 误报）→ **0 行**
+- **V6** 契约核对 MISSING exit 2 → **PASS**
+- **V7** 历史 trace 行数 **3/4/1 不变**（零污染）
+- **V8** spawn 产物「先落盘骨架」0 → **3**
+- **V9** 净字数 **1213** 保持
+- **V10** 引用核验通过 **1.000**（原 N/A）
+- **V11** router eval **66/66** 保持
+- **V12** protocol eval **42/42**（原 38/38，新增组件用例）
+- **V13** `blackboard_reconcile` 对 e2e-before 报出 tokens 差 **-56300**、
+  gates 未推进、phase 漂移（与方案负例基线一致）
+- **V14** 全量 pytest **1017 passed / 3 skipped**
+- 原始取证目录零污染：trace **4/3/1 行**、sha256 三项与基线逐字节一致、
+  `review/` 无 `r7_result.json`、`学习/` 6 个原始候补文件保留
+
+### Notes
+
+- 负控制纪律（PK-TEST-01）在本轮被实测教训加固两条：
+  ① **必须断言命中具体判据/关键词**，不能只看 FAIL——否则「探针跑挂了」
+     会被当成「判据正确拦住」；
+  ② **必须整块摘除并复原修复前的完整代码链**，不是改一个条件
+     （只把 `elif zh:` 改成 `elif False:` 会落到空分支、`theme_ok` 保持初始
+     `True` ⇒ 仍判「支持」⇒ 假负控制）。
+
 ## [2.22.2] — 2026-12-09 ★R-01/R-02 运行态状态文件损坏 fail-closed
 
 > 本轮闭环两项**运行期安全闸失效**缺陷。共性病灶：两个执行体各自手抄了一份读端，
