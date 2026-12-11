@@ -50,6 +50,19 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+# ★P0-1（2026-12-11）：数据标签语法 SSOT——所有标签识别统一走这里，
+#   杜绝「四套正则各自定义什么算标签」导致的漏检与假阳性。
+# ★P0-1 补齐：可检索锚判定也上移到 SSOT（锚作用域 = 标签载荷 ∪ 后随窗口），
+#   原私有副本 `_has_retrievable_anchor` 已删除——同一概念只允许一份定义。
+from _label_syntax import (  # noqa: E402 — scripts 同目录
+    LABEL_RE, iter_labels, iter_body_labels, count_labels,
+    split_body_and_meta, find_meta_sections,
+    RE_SOURCE_ANCHOR, RE_OBSIDIAN, RE_LOCAL_FILE, RE_IMA, RE_STD_SKILL,
+    has_retrievable_anchor as _has_retrievable_anchor,
+    is_anchored_label, label_anchor_region, extract_anchor_identifiers,
+)
+
 try:
     from count_net_words import count_net_words  # 复用既有 SSOT，禁止自行重算
 except ImportError:  # pragma: no cover
@@ -116,45 +129,15 @@ RE_DATA_FIG_HINT = re.compile(r"数据来源\s*[:：=]\s*(?!纯示意)")
 
 # ── ADR-03 反幻觉加固（2026-11-01 批次 B2）──────────────────────────────
 # 本地知识源四形态的可检索锚（Tier 0 与 PMID/DOI 同等可核验地位，
-# 见 literature-scout「五层降级」Tier 0 / citation-verify §4d）：
-#   ① Obsidian 双链  [[笔记名]] 或 [[路径#小节]]
-#   ② 本地文件     本地:相对路径#小节（或 #L行号）
-#   ③ ima 知识库   ima:{kb_id}:{doc_title}
-#   ④ std-skill    std-skill:{skill名}:{条目}（★M2 v2.11.3 落地 G6 缺口）
-RE_OBSIDIAN = re.compile(r"\[\[([^\]\n]+)\]\]")
-# 第一组用贪婪匹配到 # 前（排除 # 与中英文右括号/逗号），# 后为锚（排除右括号防粘连）
-RE_LOCAL_FILE = re.compile(r"本地[:：]\s*([^\s\]\)，,#]+)(?:#([^\s\]\)，,）]+))?")
-RE_IMA = re.compile(r"ima[:：]\s*([^:\s，,]+):([^\s\]\)，,]+)")
-# ④ std-skill 锚（★M2 v2.11.3 落地 G6 缺口）：[实]（std-skill:{skill名}:{条目}）
-# 形态契约 = citation-verify §4d 第④行「三段齐全（skill名 + 条目）」；机械层只认
-# 形态完整性（skill 名非空 + 条目非空），skill 可用性由 ToolSearch 现查（成员协议，
-# 不可静态核验）→ 不可用时按 §4d 降级 [待核实·reason=std-skill 不可用]
-RE_STD_SKILL = re.compile(r"std-skill[:：]\s*([^:\s\]\)，,]+):([^\s\]\)，,）]+)")
+# 见 literature-scout「五层降级」Tier 0 / citation-verify §4d）——
+# ★P0-1（2026-12-11）：四形态正则与「可检索」判定已上移到 SSOT
+#   `_label_syntax`（RE_OBSIDIAN / RE_LOCAL_FILE / RE_IMA / RE_STD_SKILL /
+#   has_retrievable_anchor），本模块只 import，不再私藏副本。
+#
 # 4.13a 的显式放行标签：整段/整章新增须声明，不能靠「全局单侧」计数巧合放行
 RE_WHOLE_NEW = re.compile(r"\[整段新增\]")
 # 「## …新增」小节标题（4.13a 放行条件 c：新增章节区）
 RE_NEW_SECTION = re.compile(r"^#{2,4}\s*[^\n]*新增[^\n]*$", re.M)
-
-
-def _has_retrievable_anchor(s: str) -> bool:
-    """ADR-03：窗口内是否含可检索来源锚（学术 + 中文权威 + 本地源三形态）。
-
-    这是 4.12 逐处锚定 / 4.12c 共用的锚判定——「可检索」是硬门槛：
-    本地源必须带可定位串（#小节 或 #L行号），只给路径不带锚仍算不可检索。
-    """
-    if re.search(RE_SOURCE_ANCHOR, s):
-        return True
-    if RE_IMA.search(s):
-        return True
-    if RE_OBSIDIAN.search(s):
-        return True
-    m = RE_STD_SKILL.search(s)    # ④ std-skill:skill名:条目 三段齐全即认锚（★M2）
-    if m and m.group(1) and m.group(2):
-        return True
-    m = RE_LOCAL_FILE.search(s)
-    if m and m.group(2):          # 本地:路径 必须带 #锚，否则不可检索
-        return True
-    return False
 
 
 
@@ -792,7 +775,13 @@ def check_provenance(text: str, work_root: Path, chapter: str, md_path: Path, r:
     覆盖判定（`cover_ok = not uncovered`），不比较行数。
     """
     # 正文 [实] 后随的标识符（教材格式：[实]（PMID:xxx / DOI:xxx））
-    n_shi = len(re.findall(r"\[实[·\]]", text))
+    # ★P0-1（2026-12-11）：改用标签语法 SSOT（`_label_syntax`）——
+    #   旧口径 `re.findall(r"\[实[·\]]", text)` 只认裸 `[实]` 与 `[实·…]`，
+    #   真实稿主形态 `[实：PMID:xxx]` **完全看不见**（实测 12 处只数到 2 处，漏 83%）。
+    #   现按 SSOT 的正文区标签统计 + 锚提取，正文区自动排除 frontmatter
+    #   与文末元信息段（口径自述里的「[实] 10 处」不是标签）。
+    body_labels = list(iter_body_labels(text))
+    n_shi = sum(1 for lm in body_labels if lm.type == '实')
     ids_in_text = set(re.findall(r"(PMID[:：]?\s*\d{5,9}|10\.\d{4,5}/\S+)", text))
     # 交付目录下的溯源表（文件名含「溯源」且含章号）
     # N2（2026-12-01 审计修复）：多命中 = 歧义，必须 fail-closed 而非静默取第一个。
@@ -816,11 +805,19 @@ def check_provenance(text: str, work_root: Path, chapter: str, md_path: Path, r:
     # ADR-03 4.12d：逐处锚定——每个 [实] 后同一句窗口内必须有可检索锚。
     # 修「空集恒真」：旧口径只做集合差，[实] 不写标识符 → ids_in_text 为空 → 恒 PASS，
     # 且 detail 写「全部溯源」主动伪造合规结论（C-35 实测）。逐处锚定把「有声明必有锚」变成硬判据。
+    # ★P0-1：逐处锚定改走 SSOT 标签匹配——旧口径遍历 `\[实[·\]]`，
+    #   真实稿的 `[实：PMID:xxx]` 不在匹配集内 ⇒ 无锚清单恒空 ⇒ 4.12d 恒 PASS（假绿）。
+    # ★P0-1 补齐：锚作用域修正为「标签载荷 ∪ 后随同句窗口」（SSOT `is_anchored_label`）。
+    #   真实稿 10 处 [实] 中有 5 处把权威源写在**标签里**
+    #   （`[实：2026 国家指南原文核验]` / `[实：GB/T 16550 口径]`），
+    #   旧口径只扫后随窗口 ⇒ 误判「5 处无锚」；
+    #   而方案 P0-1 的验收基准是「10 有锚 / 0 无锚」。
     bare_shi: list[str] = []
-    for _m in re.finditer(r"\[实[·\]]", text):
-        _tail = re.split(r"[。！？\n]", text[_m.end(): _m.end() + 120], maxsplit=1)[0]
-        if not _has_retrievable_anchor(_tail):
-            bare_shi.append(text[max(0, _m.start() - 12): _m.end()].replace("\n", " ").strip())
+    for lm in body_labels:
+        if lm.type != '实':
+            continue
+        if not is_anchored_label(text, lm):
+            bare_shi.append(text[max(0, lm.start - 12): lm.end].replace("\n", " ").strip())
     r.add("4.12d", f"逐处锚定（[实] {n_shi} 处，无锚 {len(bare_shi)} 处）",
           not bare_shi,
           (f"以下 [实] 后无任何可检索来源: {bare_shi[:5]}" if bare_shi
@@ -886,16 +883,17 @@ def check_provenance(text: str, work_root: Path, chapter: str, md_path: Path, r:
 
 
 # ── 4.12c 引用标签闭环（P2-6 新增）
-RE_QUOTE_TAG = re.compile(r"\[引(?:·[^\]]*)?\]")
-# 可检索来源锚：PMID / DOI / ISBN / 中文权威源名（条例、标准、典籍、指南…）
-# B2 收窄（2026-11-01）：原 `(?:版|典|法|标准|公告|指南|手册)` 的「法」单字后缀
-# 会误判「法氏囊病」「免疫法」「一种新方法」等普通词为法规来源（H9N2 真实稿实测：
-# 「7 日龄法氏囊病」被「日龄法」误放行，4.12d 对兽医教材出现漏网）。
-# 「法」改书名号锚定《…法》，并补「条例/规程」（法规/技术文件专属词，误判风险极低；
-# 真实稿「重大动物疫情应急条例」原被漏判）。
-RE_SOURCE_ANCHOR = (r"(PMID[:：]?\s*\d{5,9}|10\.\d{4,5}/\S+|ISBN[^\s|，,]*"
-                    r"|《[^》]{2,12}法》"
-                    r"|[\u4e00-\u9fff]{2,12}(?:版|典|标准|公告|指南|手册|条例|规程))")
+# ★P0-1（2026-12-11）：标签识别改走 SSOT `_label_syntax`——
+#   旧正则 `\[引(?:·[^\]]*)?\]` 只认 `[引]` 与 `[引·…]`，漏 `[引：…]`；
+#   且**未排除元信息段** ⇒ frontmatter 口径备注与文末引用统计里的
+#   「[引] 0 处」被当成正文标签 ⇒ 假阳性（真实稿实测 2 处假阳性）。
+# 现由 iter_body_labels 统一处理：只取正文区、覆盖全部标签形态。
+RE_QUOTE_TAG = re.compile(r"\[引(?:[·・:：][^\]]*)?\]")   # 兼容保留（旧调用点）
+# 可检索来源锚（PMID / DOI / ISBN / 中文权威源名 / 标准号）——
+# ★P0-1（2026-12-11）：已上移到 SSOT `_label_syntax.RE_SOURCE_ANCHOR`，
+#   本模块顶部 import，不再私藏第二份定义。
+#   （旧 B2 收窄史：原「法」单字后缀会误判「法氏囊病」「免疫法」⇒ 改书名号锚定
+#     《…法》，并补「条例/规程」；★P0-1 另补标准号段形态 GB/T 等。）
 
 
 def check_quotation_tags(text: str, r: Result):
@@ -909,33 +907,36 @@ def check_quotation_tags(text: str, r: Result):
     `skills/citation-verify` 方法 4c 人工核——机械层只保证"来源可追"。
     """
     tags = list(RE_QUOTE_TAG.finditer(text))
-    if not tags:
+    # ★P0-1：改用 SSOT 正文区标签（元信息段自动排除）
+    quote_labels = [lm for lm in iter_body_labels(text) if lm.type == '引']
+    if not quote_labels:
         r.add("4.12c", "引用标签闭环（正文无 [引]，N/A）", True,
               "[引] 一经使用即须带来源标识符，见 subject-writer 数据标签契约")
         return
     refs_sec = re.split(r"^##\s*参考文献\s*$", text, flags=re.M)
     refs_body = refs_sec[1] if len(refs_sec) > 1 else ""
     bare, dangling = [], []
-    for m in tags:
+    for lm in quote_labels:
+        # ★P0-1：标签自带锚（[引：PMID:xxx]）⇒ 直接算有来源
+        if lm.anchored:
+            continue
+        m = lm
         # 取标签后同一句内的窗口（切到句末标点/换行为止；跨句不算"随标来源"）
-        tail = re.split(r"[。！？\n]", text[m.end(): m.end() + 120], maxsplit=1)[0]
+        tail = re.split(r"[。！？\n]", text[m.end: m.end + 120], maxsplit=1)[0]
         hit = re.search(RE_SOURCE_ANCHOR, tail)
         if not hit:
-            bare.append(text[max(0, m.start() - 10): m.end()].replace("\n", " ").strip())
+            bare.append(text[max(0, m.start - 10): m.end].replace("\n", " ").strip())
             continue
         ident = hit.group(1)
-        # 锚提取口径与 RE_SOURCE_ANCHOR 完全一致（B2 同步，防「同一概念两处定义」漂移）
-        anchors = re.findall(
-            r"PMID[:：]?\s*(\d{5,9})|(10\.\d{4,5}/\S+)|(ISBN[^\s|,，]*)"
-            r"|(《[^》]{2,12}法》|[\u4e00-\u9fff]{2,12}(?:版|典|标准|公告|指南|手册|条例|规程))",
-            ident)
-        flat = [a for tup in anchors for a in tup if a] or [ident]
+        # 锚提取口径与 RE_SOURCE_ANCHOR 同源（SSOT `extract_anchor_identifiers`）——
+        # 旧实现在此处另写一份提取正则（B2 同步的临时办法），是口径漂移温床。
+        flat = extract_anchor_identifiers(ident)
         if not any(a in refs_body for a in flat):
             dangling.append(ident[:40])
     ok = not bare and not dangling
     detail = (f"裸 [引]（无来源标识符）{len(bare)} 处: {bare[:3]} " if bare else "") + \
              (f"来源不在参考文献节: {sorted(set(dangling))}" if dangling else "")
-    r.add("4.12c", f"引用标签闭环（[引] {len(tags)} 处）", ok,
+    r.add("4.12c", f"引用标签闭环（正文 [引] {len(quote_labels)} 处）", ok,
           detail.strip() or "全部带可检索来源")
 
 

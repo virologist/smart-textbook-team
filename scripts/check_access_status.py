@@ -35,7 +35,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import ReadError, read_text  # noqa: E402
 
 # 正文 A 级标注：`[实·A1]` / `[引·A4]` / `[待核实·A5]` ...
-RE_A_TAG = re.compile(r"\[(实|估|引|待核实)·A([1-5])\]")
+# ★P0-1（2026-12-11）：A 级标记是**标签语法的一个子方言**（分隔符 + A1–A5），
+#   不另立正则——由 SSOT 提供「标签类型 + 载荷」解析，此处只取 A 级载荷。
+#   旧正则 `\[(实|估|引|待核实)·A([1-5])\]` 只认 `·` 分隔 + 精确 A 级格式，
+#   真实稿若写 `[实：A1]`（冒号变体）会被漏掉 ⇒ A 级标注形同虚设。
+from _label_syntax import LABEL_RE as _LABEL_RE  # noqa: E402 — scripts 同目录
+RE_A_TAG = re.compile(r"\[(实|估|引|待核实)·A([1-5])\]")   # 兼容保留（旧调用点）
+
+
+def iter_a_tags(text: str):
+    """产出 (标签类型, A 级, 起始位置, 结束位置)——覆盖全部分隔符变体。"""
+    for m in _LABEL_RE.finditer(text or ''):
+        payload = m.group('payload') or ''
+        mm = re.match(r'^A([1-5])$', payload.strip())
+        if mm:
+            yield m.group('type'), mm.group(1), m.start(), m.end()
 # 标识符 token——与溯源表、受限文献清单同源
 RE_ID = re.compile(r"((?:PMID|DOI|CNKI|ISBN)[:：][A-Za-z0-9./\-]+)")
 RE_TABLE_ROW = re.compile(r"^\s*\|(.+)\|\s*$")
@@ -93,9 +107,10 @@ def _collect_declarations(text: str) -> list[dict]:
     for lineno, line in enumerate(text.splitlines(), 1):
         idm = RE_ID.search(line)
         rid = idm.group(1) if idm else ""
-        for m in RE_A_TAG.finditer(line):
-            decls.append({"line": lineno, "tag": m.group(1),
-                          "level": "A" + m.group(2), "id": rid})
+        # ★P0-1：改走 SSOT 解析（覆盖 `[实：A1]` / `[实·A1]` 等全部分隔符变体）
+        for (tag, level, _st, _en) in iter_a_tags(line):
+            decls.append({"line": lineno, "tag": tag,
+                          "level": "A" + level, "id": rid})
     return decls
 
 

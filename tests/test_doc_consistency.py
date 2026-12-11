@@ -334,6 +334,95 @@ def test_d2_catches_legacy_0_1_confidence_scale(sandbox_pkg):
     assert "0-1 量纲" in _detail(items, "D2")
 
 
+# ── D2b：运行数据量纲子判（★P0-2 ④，2026-12-11）──────────────────────────
+
+def _write_trace(work_root: Path, rows: list[dict]) -> Path:
+    """在 {WORK_ROOT}/运行态/trace.jsonl 写入若干 trace 行。"""
+    import json as _json
+    rt = work_root / "运行态"
+    rt.mkdir(parents=True, exist_ok=True)
+    p = rt / "trace.jsonl"
+    p.write_text("\n".join(_json.dumps(r, ensure_ascii=False) for r in rows) + "\n",
+                 encoding="utf-8")
+    return p
+
+
+def _run_gate_with_workroot(root: Path, work_root: Path):
+    """跑门禁并传入 work_root（启用 D2 运行数据子判）。"""
+    mod = _load_gate(root)
+    items, failed, _notes = mod.check(root, work_root=work_root)
+    return {i[0] for i in failed}, items
+
+
+def test_d2b_catches_runtime_0_1_scale(sandbox_pkg, tmp_path):
+    """D2b 负向：运行数据里写 0-1 量纲 ⇒ 必须被拦。
+
+    ★P0-2（2026-12-11）病灶：真实 8 条 trace 全写 0.85–0.95（0-1 量纲），
+    而旧 D2 只查**文档**里的写法 ⇒ 运行数据的量纲撕裂**静默漏检**。
+    """
+    work_root = Path(tempfile.mkdtemp(prefix="stt_wr_"))
+    _write_trace(work_root, [
+        {"task_id": "T1", "routing_confidence": 0.9},
+        {"task_id": "T2", "routing_confidence": 0.88},
+    ])
+    failed, items = _run_gate_with_workroot(sandbox_pkg, work_root)
+    assert "D2" in failed, "D2 未拦住运行数据里的 0-1 量纲"
+    detail = _detail(items, "D2")
+    assert "运行数据" in detail, detail
+    assert "0-1 量纲" in detail, detail
+
+
+def test_d2b_accepts_normalized_0_100_scale(sandbox_pkg, tmp_path):
+    """D2b 正向：写端归一后的 0-100 量纲（含 scaled 标记）⇒ 必须放行。"""
+    work_root = Path(tempfile.mkdtemp(prefix="stt_wr_"))
+    _write_trace(work_root, [
+        {"task_id": "T1", "routing_confidence": 92.0},
+        {"task_id": "T2", "routing_confidence": 88.0},
+    ])
+    failed, _items = _run_gate_with_workroot(sandbox_pkg, work_root)
+    assert "D2" not in failed, "D2 误杀了合规的 0-100 量纲运行数据"
+
+
+def test_d2b_accepts_confidence_scaled_records(sandbox_pkg):
+    """D2b 正向：`confidence_scaled=True` 的换算记录 ⇒ 放行（写端已归一）。"""
+    work_root = Path(tempfile.mkdtemp(prefix="stt_wr_"))
+    _write_trace(work_root, [
+        {"task_id": "T1", "routing_confidence": 90.0, "confidence_scaled": True},
+    ])
+    failed, _items = _run_gate_with_workroot(sandbox_pkg, work_root)
+    assert "D2" not in failed, "D2 误杀了已标 confidence_scaled 的换算记录"
+
+
+def test_d2b_missing_trace_is_not_a_failure(sandbox_pkg):
+    """D2b 边界：trace 文件不存在 ⇒ 报 PASS 但留痕，不得当成「有问题」。"""
+    work_root = Path(tempfile.mkdtemp(prefix="stt_wr_"))
+    failed, _items = _run_gate_with_workroot(sandbox_pkg, work_root)
+    assert "D2" not in failed, "无运行数据时 D2 不该报红（裸包校验场景）"
+
+
+def test_d2b_roundtrip_write_then_read(sandbox_pkg):
+    """D2b 闭环：写端量纲归一 → 读端子判合规（端到端同源验证）。
+
+    这是「写端与读端共用同一 SSOT」的证明：写端 `record_trace.py` 走
+    `trace_schema.normalize_routing_confidence`，读端 D2b 走同一模块的
+    阈值常量 ⇒ 两者不可能漂移。
+    """
+    import subprocess as _sp
+    work_root = Path(tempfile.mkdtemp(prefix="stt_wr_"))
+    scripts = PKG_ROOT / "scripts"
+    r = _sp.run([sys.executable, str(scripts / "record_trace.py"),
+                 "--work-root", str(work_root),
+                 "--task-id", "T1", "--from", "A", "--to", "B",
+                 "--type", "RESULT", "--outcome", "OK",
+                 "--phase", "produce", "--start", "2026-12-11T08:00:00",
+                 "--routing-conf", "0.92", "--duration-ms", "100"],
+                capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-400:]
+    failed, items = _run_gate_with_workroot(sandbox_pkg, work_root)
+    assert "D2" not in failed, (
+        f"写端归一后读端仍报红（两端口径漂移）: {_detail(items, 'D2')}")
+
+
 def test_d3_catches_duplicate_ordered_list_number(sandbox_pkg):
     """D3：两个「6.」必须被拦。"""
     p = sandbox_pkg / "agents" / "subject-writer.md"

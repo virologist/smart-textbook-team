@@ -13,6 +13,48 @@ SSOT 原则：
 """
 from __future__ import annotations
 
+# ── ★P2-1（2026-12-11）：trace schema 版本号 ───────────────────────────
+# 无版本号 ⇒ 未来无法区分「字段缺失」与「老版本没这字段」。
+# 读旧版本文件时按版本补默认列（缺失填 None 不报错）。
+SCHEMA_VERSION = 2
+
+# ── ★P0-2（2026-12-11）：路由置信度量纲契约 ─────────────────────────────
+# 病灶：`task-router/SKILL.md` §2 Step 2 声明置信度为 **0-100**、阈值 70；
+# 但历史 8 条真实 trace 落的是 **0.85–0.95**（0-1 量纲）。
+# ⇒ 两套量纲并存 ⇒ 阈值比较全错（旧值永远 < 70 ⇒ 永远走升级分支）。
+#
+# 契约：
+#   · **存储量纲统一为 0-100**（与 task-router / harness 信封同源）；
+#   · 写端对 `0 < conf ≤ 1` 的输入自动换算 `round(conf*100, 2)`，
+#     并置 `confidence_scaled=True`（可审计：知道这条是换算来的）；
+#   · `conf == 1` 视作 100%（1.0 恰在两套量纲的边界上，按 0-1 处理，
+#     因为 0-100 量纲下 1 分远低于阈值 70，误判代价更大）。
+ROUTING_CONF_SCALE = 100
+ROUTING_CONF_THRESHOLD = 70
+
+
+def normalize_routing_confidence(value):
+    """把路由置信度归一到 0-100 量纲。
+
+    返回 (归一后的值 or None, 是否做过换算)。
+
+    规则：
+      · None → (None, False)
+      · v <= 0 → (v, False)          # 0 或负值原样保留（异常输入由写端另行处置）
+      · 0 < v <= 1 → (round(v*100, 2), True)   # 0-1 量纲 ⇒ 换算
+      · v > 1 → (v, False)            # 已是 0-100 量纲
+    """
+    if value is None:
+        return None, False
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return value, False
+    if 0 < v <= 1:
+        return round(v * ROUTING_CONF_SCALE, 2), True
+    return v, False
+
+
 # ── trace 顶层字段（写入顺序即此顺序）──────────────────────────────────
 TRACE_FIELDS = (
     'msg_id', 'task_id', 'correlation_id', 'from', 'to', 'type', 'outcome',
@@ -21,6 +63,28 @@ TRACE_FIELDS = (
     'gate_verdict', 'issues', 'root_cause', 'notes',
     # ── 2026-11-04 C2 新增：相位级时延可计算的三件套 ──
     'phase', 'start', 'ts',
+    # ── ★P0-2（2026-12-11）：写端实际会写、SSOT 此前漏列的字段 ──
+    # 病灶（诊断报告 P0-2）：`record_trace.py` 实际写 `estimated` /
+    # `timing_degraded` / `reasoning_chain` / `divergence`，
+    # 但这四个字段**不在 TRACE_FIELDS 里** ⇒
+    #   ① 读端按 TRACE_FIELDS 校验时会判「未知字段」；
+    #   ② 下游统计拿不到这四项数据（token 估算标记、退化标记、
+    #      推理链、分歧记录全部成为盲区）；
+    #   ③ 「写端与 SSOT 不一致」本身是架构缺陷——字段清单必须是唯一事实源。
+    # 现补列，使 SSOT ⊇ 写端实际输出。
+    'estimated', 'timing_degraded',
+    # ── ★P0-2：量纲归一标记（0-1 输入被换算为 0-100 时置 True）──
+    'confidence_scaled',
+    # ── ★G4（v2.10）：决策推理链与分歧记录 ──
+    # 病灶（诊断报告 P0-2 ②）：`record_trace.py` 自 v2.10 起实际写这两个字段，
+    # 但 SSOT 的 TRACE_FIELDS **从未列它们** ⇒ 读端按 SSOT 遍历时
+    # 拿不到推理链/分歧数据（compute_metrics 的 reasoning_chain_coverage
+    # 指标因此恒为 0/不可计算），且「写端与 SSOT 不一致」本身是架构缺陷。
+    # 现补列，使 SSOT ⊇ 写端实际输出。
+    'reasoning_chain', 'divergence',
+    # ── ★P2-1（2026-12-11）：schema 版本号 ──
+    # 无版本号 ⇒ 未来无法区分「字段缺失」与「老版本没这字段」。
+    'schema_version',
 )
 
 # ── 时延字段契约（2026-11-04 B2：start/phase 强制）───────────────────────

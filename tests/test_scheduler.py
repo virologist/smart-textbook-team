@@ -214,6 +214,75 @@ def test_contract_all_present_passes(work_root):
     assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
 
 
+# ── ★P1-1（2026-12-11）：契约核对的 trace 写入隔离 ──────────────────────
+# 病灶（诊断报告 A-1）：契约核对是**只读判据**，却每次都向
+# `运行态/trace.jsonl` 追加一行 ⇒ 真实历史取证目录（e2e-before/p1/after）
+# 被跑一次判据就多一行（4→5 / 3→4 / 1→2）⇒ 取证基线不可复现。
+# 修法：默认只写 stdout；`--emit-trace` 才写；历史取证目录特征 ⇒ 拒绝写。
+
+def _trace_lines(work_root: Path) -> int:
+    p = work_root / '运行态' / 'trace.jsonl'
+    if not p.is_file():
+        return 0
+    return len([ln for ln in p.read_text(encoding='utf-8').splitlines() if ln.strip()])
+
+
+def test_contract_check_does_not_write_trace_by_default(work_root):
+    """默认（无 --emit-trace）⇒ **不得**写 trace（只读判据无写副作用）。"""
+    write(work_root / '章节' / 'ch03' / 'draft.md', '# 草稿\n\n正文。\n')
+    _trace(work_root, 'subject-writer-1', ['章节/ch03/draft.md'])
+    before = _trace_lines(work_root)
+    r = run_script('contract_check.py', '--work-root', str(work_root),
+                   '--member', 'subject-writer', '--chapter', 'ch03')
+    assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+    assert _trace_lines(work_root) == before, (
+        f'契约核对默认写了 trace（{before} → {_trace_lines(work_root)}）')
+
+
+def test_contract_check_emit_trace_writes_when_explicit(work_root):
+    """显式 --emit-trace ⇒ 允许写（授权路径不能被误伤）。"""
+    write(work_root / '章节' / 'ch03' / 'draft.md', '# 草稿\n\n正文。\n')
+    _trace(work_root, 'subject-writer-1', ['章节/ch03/draft.md'])
+    before = _trace_lines(work_root)
+    r = run_script('contract_check.py', '--work-root', str(work_root),
+                   '--member', 'subject-writer', '--chapter', 'ch03',
+                   '--emit-trace')
+    assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+    assert _trace_lines(work_root) == before + 1, (
+        '--emit-trace 未写入 trace（授权路径失效）')
+
+
+def test_contract_check_refuses_write_on_historical_archive(work_root):
+    """历史取证目录特征 ⇒ 拒绝写 trace 并告警（取证基线不可污染）。"""
+    archive = work_root / 'e2e-p1'
+    (archive / '运行态').mkdir(parents=True, exist_ok=True)
+    (archive / '章节' / 'ch03').mkdir(parents=True, exist_ok=True)
+    (archive / '章节' / 'ch03' / 'draft.md').write_text('# 草稿\n', encoding='utf-8')
+    (archive / '运行态' / 'trace.jsonl').write_text(
+        '{"task_id":"T1","from":"a","to":"b","type":"RESULT","outcome":"OK"}\n',
+        encoding='utf-8')
+    before = _trace_lines(archive)
+    r = run_script('contract_check.py', '--work-root', str(archive),
+                   '--member', 'subject-writer', '--chapter', 'ch03',
+                   '--emit-trace')
+    assert r.returncode != 0, '历史取证目录竟允许写 trace'
+    assert '拒绝写入 trace' in r.stderr, r.stderr
+    assert _trace_lines(archive) == before, (
+        f'历史取证目录被污染（{before} → {_trace_lines(archive)}）')
+
+
+def test_contract_check_read_only_flag_is_accepted(work_root):
+    """`--read-only` 可用 ⇒ 核对照常执行、且不写 trace。"""
+    write(work_root / '章节' / 'ch03' / 'draft.md', '# 草稿\n\n正文。\n')
+    _trace(work_root, 'subject-writer-1', ['章节/ch03/draft.md'])
+    before = _trace_lines(work_root)
+    r = run_script('contract_check.py', '--work-root', str(work_root),
+                   '--member', 'subject-writer', '--chapter', 'ch03',
+                   '--read-only')
+    assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+    assert _trace_lines(work_root) == before, '--read-only 竟写了 trace'
+
+
 def test_contract_partial_missing_is_not_silently_ok(work_root):
     """缺项 → PARTIAL（exit 1），**不得**静默当合格。
 

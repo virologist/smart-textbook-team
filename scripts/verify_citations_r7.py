@@ -44,6 +44,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 CTX = ssl.create_default_context()
 CTX.check_hostname = False
 CTX.verify_mode = ssl.CERT_NONE
@@ -133,7 +135,69 @@ NUM_CN = re.compile(
 )
 
 SENT_END = "。！？"
+
+# ★P0-1（2026-12-11）：锚点识别改走标签语法 SSOT（`_label_syntax`）。
+#
+# 病灶（诊断报告 P0-1b，真实稿实测）：旧正则 `\[实\]\(PMID:\s*(\d+)\)` 只认
+# **Markdown 链接式**锚 `[实](PMID:123)`。而真实稿 `e2e-p1/章节/ch08/draft_R2.md`
+# 的主形态是 `[实：PMID:33066232 等]`（冒号分隔 + 载荷内联）——
+# 该正则命中 **0 处** ⇒ R7 输出「正文无 [实](PMID: …) 锚点——无事可核」
+# 且 **exit 0** ⇒ **把「无法核验」报告成「无需核验」**，
+# 是本包最危险的一种失败形态（真实稿实有 7 个可核验 PMID）。
+#
+# 新口径：三种锚形态全部识别，且只取正文区（排除 frontmatter 与文末元信息段）：
+#   ① `[实](PMID:123)`   —— 旧规范
+#   ② `[实：PMID:123]`   —— 真实稿主形态
+#   ③ `[实·PMID:123]`   —— 分隔号变体
+# ANCHOR_RE 保留为兼容入口（外部调用点仍按 group(1) 取 PMID）。
+from _label_syntax import (  # noqa: E402 — scripts 同目录
+    LABEL_RE, iter_body_labels, iter_labels, iter_label_anchors,
+)
+
+# 兼容正则：仅匹配旧的 Markdown 链接式锚（保留给自检与外部调用）
 ANCHOR_RE = re.compile(r"\[实\]\(PMID:\s*(\d+)\)")
+# 扩面正则：匹配全部锚形态（供 extract_all 使用）
+ANCHOR_RE_ALL = re.compile(
+    r'\[(?P<type>实|估|引|待核实)'
+    r'(?:(?P<sep>[·・:：])(?P<payload>[^\]]*))?\]'
+    r'(?:\s*\(\s*(?P<link>PMID\s*[:：]\s*\d+)'
+    r'\s*\))?'
+)
+
+
+def _iter_anchors(text: str):
+    """产出 (pmid, start, end, label_text)——全部锚形态，正文区。
+
+    与旧 `ANCHOR_RE` 语义对齐：只取 `实` 标签（`估/引/待核实` 不是可核验数据源），
+    但**放宽锚的书写形态**（旧：只认 `(PMID:N)`；新：认 `[实：PMID:N]`）。
+
+    ★锚位置指向标签内部锚标识本身（`iter_label_anchors`）——
+      一个标签可内联多个 PMID，若都指向标签起点，
+      按锚切分引用作用域时第 2、3 个锚作用域为空 ⇒ claim 丢失。
+    """
+    for lm in iter_body_labels(text):
+        if lm.type != '实':
+            continue
+        for a in lm.anchors:
+            if not a.upper().startswith('PMID:'):
+                continue
+            pmid = a.split(':', 1)[1].strip()
+            if not pmid.isdigit():
+                continue
+            yield pmid, lm.start, lm.end, lm.text
+
+
+def _iter_anchors_pos(text: str):
+    """产出 (pmid, anchor_start, anchor_end, label_text)——锚位置精确到标识符。"""
+    for (ltype, a, st, en) in iter_label_anchors(text):
+        if ltype != '实':
+            continue
+        if not a.upper().startswith('PMID:'):
+            continue
+        pmid = a.split(':', 1)[1].strip()
+        if not pmid.isdigit():
+            continue
+        yield pmid, st, en, ''
 
 
 # ───────────────────────── 主张提取（引用作用域） ─────────────────────────
@@ -152,9 +216,21 @@ def unit_of(lines, idx):
 
 
 def strip_md(s):
-    s = re.sub(r"\[实\]\(PMID:\s*\d+\)", "", s)
+    # ★P0-1：标签剔除改走 SSOT——旧正则只认 `[实]`/`[估]`/`[引]`/`[待核实…]`
+    #   四种固定形态，真实稿的 `[实：PMID:33066232 等]` 剥不掉，
+    #   会污染 claim 文本（把标签内容算进主张里）。
+    s = LABEL_RE.sub("", s)
+    # 悬空标签前缀：按锚位置切分作用域时，切口可能落在标签内部
+    # （如 `[实：PMID:33066232 / PMID:…]` 的第二个锚切口），
+    # 此时文本尾部只剩未闭合的标签开头 `[实：PMID:`，须一并清掉，
+    # 否则它会混进 claim 文本。
+    #   注：切口可能落在「标签开头 + 前一个锚已过」的位置 ⇒ 尾部形如
+    #   `33066232 / PMID:`（无 `[`）。故先清掉带 `[` 的开头，
+    #   再清掉残留的「PMID: 数字 / 」这类锚续行。
+    s = re.sub(r'\[(?:实|估|引|待核实)(?:[·・:：][^\]\n]*)?$', '', s)
+    s = re.sub(r'(?:PMID|DOI|ISBN|GB)\s*[:：]\s*[0-9A-Za-z._/\-]*\s*[/、,，]?\s*$',
+               '', s)
     s = re.sub(r"\[来源：[^\]]*\]", "", s)
-    s = re.sub(r"\[实\]|\[估\]|\[引\]|\[待核实[^\]]*\]", "", s)
     s = re.sub(r"<!--.*?-->", " ", s, flags=re.S)
     s = re.sub(r"\*\*(.+?)\*\*", r"\1", s, flags=re.S)
     s = re.sub(r"__(.+?)__", r"\1", s, flags=re.S)
@@ -163,8 +239,15 @@ def strip_md(s):
     return re.sub(r"\s+", " ", s).strip()
 
 
-def scope_for(unit_text, anchor_positions, k):
-    """引用作用域：单锚点 → 整句；多锚点 → 紧邻分句"""
+def scope_for(unit_text, anchor_positions, k, anchor_ends=None):
+    """引用作用域：单锚点 → 整句；多锚点 → 紧邻分句。
+
+    ★P0-1：`anchor_positions` 现在指向**锚标识内部**（`iter_label_anchors`），
+      而非标签起点。故多锚点切分的「上一个锚之后」必须用上一个锚的**结束**位置，
+      否则切点落在标签内部 ⇒ 上一个锚的数字尾巴漏进 claim
+      （实测残留 `33066232 /`）。
+      `anchor_ends` 缺省时退化为旧行为（用上一个锚的起点）。
+    """
     a = anchor_positions[k]
     # 该锚点之前的文本
     before = unit_text[:a]
@@ -181,9 +264,16 @@ def scope_for(unit_text, anchor_positions, k):
     # 多锚点：先切到上一个锚点之后，再取最后一个分句
     if k > 0:
         prev = anchor_positions[k - 1]
-        seg_raw = unit_text[prev:a]
+        prev_end = anchor_ends[k - 1] if anchor_ends else prev
+        # ★P0-1：同一标签内的多个锚（如 `[实：PMID:A / PMID:B 多源一致]`）
+        #   语义是「**同一主张**由多个来源共同支持」——
+        #   若按锚切分，第 2、3 个锚的区间只剩分隔符 ⇒ claim 为空。
+        #   故：区间内不含实质文字时，回退到**该标签之前**的分句。
+        seg_raw = unit_text[max(prev_end, 0):a]
         seg = strip_md(seg_raw)
-        # 去掉上一个锚点自身的残留（strip_md 已去锚点标记，但正文尾可能残留）
+        if not seg.strip(' /、,，;；'):
+            # 同标签内多锚 ⇒ 沿用第一个锚的 claim（标签前的主张）
+            return scope_for(unit_text, anchor_positions, 0, anchor_ends)
     else:
         seg = before_clean
     cut = -1
@@ -198,14 +288,53 @@ def extract_all(draft_text):
     body = draft_text.split("## 参考文献")[0]
     lines = body.split("\n")
     rows = []
-    for idx, line in enumerate(lines):
-        if not ANCHOR_RE.search(line):
-            continue
+    # ★P0-1：锚点扫描改走 SSOT（覆盖 `[实：PMID:N]` 等全部形态）
+    #   旧实现逐行 `ANCHOR_RE.search(line)` ⇒ 真实稿一条都扫不到 ⇒ rows=[] ⇒
+    #   R7 报「无事可核」并 exit 0（假绿）。
+    #
+    #   【实现注记】锚必须在**全稿**上扫描后再按行归位——
+    #   若逐行调用 `_iter_anchors(line)`，`_label_syntax.split_body_and_meta`
+    #   会把以 `---` 开头或命中元信息标题的单行当成整段元信息挖空 ⇒ 锚被抹掉。
+    #   故此处先全稿定位，再映射到行。
+    all_anchors = list(_iter_anchors_pos(body))
+    if not all_anchors:
+        return []
+    # 行首偏移表（用于把全稿字符位置映射到行号与行内位置）
+    line_offsets: list[int] = []
+    off = 0
+    for ln in lines:
+        line_offsets.append(off)
+        off += len(ln) + 1
+
+    def _locate(pos: int) -> tuple[int, int]:
+        """字符位置 → (行号 0 起, 行内偏移)。"""
+        lo, hi = 0, len(line_offsets) - 1
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if line_offsets[mid] <= pos:
+                lo = mid
+            else:
+                hi = mid - 1
+        return lo, pos - line_offsets[lo]
+
+    by_line: dict[int, list[tuple[str, int, int]]] = {}
+    for (pm, st, en, _t) in all_anchors:
+        idx, in_line = _locate(st)
+        by_line.setdefault(idx, []).append((pm, in_line, en - line_offsets[idx]))
+
+    for idx in sorted(by_line):
+        line = lines[idx]
         s, e, utext = unit_of(lines, idx)
-        pos = []
-        for m in ANCHOR_RE.finditer(utext):
-            pos.append(m.start())
-        pmids = [m.group(1) for m in ANCHOR_RE.finditer(utext)]
+        utext_start = line_offsets[s]
+        # 单元内的锚（按位置排序）
+        unit_hits = []
+        for (pm, st, en, _t) in all_anchors:
+            if utext_start <= st < utext_start + len(utext):
+                unit_hits.append((pm, st - utext_start, en - utext_start))
+        unit_hits.sort(key=lambda x: x[1])
+        pos = [h[1] for h in unit_hits]
+        pmids = [h[0] for h in unit_hits]
+        ends = [h[2] for h in unit_hits]
         for k, (p, pm) in enumerate(zip(pos, pmids)):
             rows.append({
                 "pmid": pm,
@@ -213,7 +342,7 @@ def extract_all(draft_text):
                 "unit_start": s + 1,
                 "unit_end": e + 1,
                 "n_anchors_in_unit": len(pos),
-                "claim": scope_for(utext, pos, k),
+                "claim": scope_for(utext, pos, k, anchor_ends=ends),
                 "raw_line": line.strip()[:400],
             })
     return rows

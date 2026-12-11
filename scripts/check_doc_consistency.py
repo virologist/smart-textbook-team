@@ -70,6 +70,15 @@ check_doc_consistency.py — 文档计数/量纲/编号/归属一致性门禁（
 用法
 ------------------------------------------------------------------------------
   python3 scripts/check_doc_consistency.py --root . [--verbose] [--json]
+  python3 scripts/check_doc_consistency.py --root . --work-root "$WORK_ROOT"
+
+★P0-2（2026-12-11）：D2 增「运行数据量纲」子判。
+  病灶：D2 只查**文档里**的量纲写法，查不出**运行数据里**的量纲
+  ⇒ 8/8 真实 trace 写 0-1 量纲而 D2 全绿，两条评测线互不连通。
+  加 `--work-root` 后，D2 追加读 `{WORK_ROOT}/运行态/trace.jsonl`，
+  逐条判 routing_confidence 是否 0-100 量纲（阈值口径 SSOT =
+  trace_schema.ROUTING_CONF_THRESHOLD = 70）。
+  不传 `--work-root` ⇒ 该子判不执行（裸包校验场景本就没有运行数据）。
 
 退出码
 ------------------------------------------------------------------------------
@@ -86,6 +95,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import ReadError, read_text  # noqa: E402  F3：读端 SSOT
+# ★P0-2（2026-12-11）：D2 运行数据量纲子判的阈值口径必须与写端 SSOT 同源——
+#   `trace_schema.ROUTING_CONF_THRESHOLD` 是唯一事实源（router §2 声明 70）。
+from trace_schema import (  # noqa: E402 — scripts 同目录
+    ROUTING_CONF_THRESHOLD as CONF_THRESHOLD,
+    normalize_routing_confidence,
+    read_trace_lines,
+)
 
 # 扫描范围：包内全部 markdown（不含 vendor/ 与 .git/）
 SCAN_DIRS = ("agents", "skills", "references", "scripts")
@@ -210,6 +226,58 @@ def _iter_md(root: Path):
             if text is None:
                 continue
             yield f, text
+
+
+# ── D2b：运行数据量纲子判（★P0-2 ④，2026-12-11）────────────────────────
+# 病灶（诊断报告 P0-2）：D2 只查「**文档里**有没有 0-1 量纲写法」，
+# 查不出「**运行数据里**的量纲」⇒ router eval 66/66 全绿，
+# 真实 trace 却 8/8 量纲非法 ⇒ 两条评测线互不连通。
+#
+# 本子判读 `{WORK_ROOT}/运行态/trace.jsonl`，逐条判 routing_confidence 量纲：
+#   · 存储量纲须为 0-100（契约见 trace_schema.normalize_routing_confidence）；
+#   · `confidence_scaled=True` 的行是**换算来的**（写端已归一）⇒ 合规；
+#   · `0 < v ≤ 1` 且未标 scaled ⇒ 仍是非法量纲（写端漏归一或手写）。
+#
+# ⚠ 判据自身失效的处置：trace 文件不存在 ⇒ 「无可判数据」⇒
+#   报 PASS 但在 detail 注明「未发现运行数据」——不得把「没数据」当「有问题」
+#   （否则 CI 裸跑必红），也不得把「没数据」静默当「已验证」（detail 必须留痕）。
+def _check_runtime_confidence_scale(work_root: Path) -> tuple[bool, str]:
+    """返回 (是否合规, 详情)。"""
+    trace_path = work_root / "运行态" / "trace.jsonl"
+    if not trace_path.is_file():
+        return True, f"未发现运行数据（{trace_path} 不存在）——无可判样本"
+    records, bad_lines = read_trace_lines(trace_path)
+    if not records:
+        return True, (f"运行数据为空（{trace_path} 无有效记录）"
+                      + (f"；坏行 {bad_lines}" if bad_lines else ""))
+    illegal, scaled, legal = [], 0, 0
+    for i, rec in enumerate(records, 1):
+        v = rec.get("routing_confidence")
+        if v is None or v == "":
+            continue
+        if rec.get("confidence_scaled") is True:
+            scaled += 1
+            legal += 1
+            continue
+        try:
+            fv = float(v)
+        except (TypeError, ValueError):
+            illegal.append(f"第{i}行 非数值 routing_confidence={v!r}")
+            continue
+        if 0 < fv <= 1:
+            # 仍是 0-1 量纲 ⇒ 非法（写端未归一 / 历史遗留）
+            illegal.append(f"第{i}行 0-1 量纲 routing_confidence={fv}")
+        else:
+            legal += 1
+    detail = (f"运行数据量纲：合规 {legal} 条（含换算 {scaled} 条）"
+              f"；非法 {len(illegal)} 条")
+    if bad_lines:
+        detail += f"；坏行 {bad_lines}"
+    if illegal:
+        detail += "；" + "; ".join(illegal[:5])
+    else:
+        detail += f"；阈值 {CONF_THRESHOLD}（0-100 量纲）"
+    return (not illegal), detail
 
 
 def _lines_with_no_ignore(text: str):
@@ -551,7 +619,7 @@ def parse_task_type_count(root: Path):
     return len(types), types
 
 
-def check(root: Path, verbose: bool = False):
+def check(root: Path, verbose: bool = False, work_root: Path | None = None):
     items = []          # (id, desc, ok, detail)
     notes = []
 
@@ -584,6 +652,14 @@ def check(root: Path, verbose: bool = False):
         for ln, line in _lines_with_no_ignore(text):
             if RE_CONF_01.search(line) or RE_CONF_CTX.search(line):
                 bad.append(f"{rel}:{ln} 仍用 0-1 量纲：{line.strip()[:60]}")
+    # ★P0-2 ④：运行数据量纲子判——文档写法合规 ≠ 运行数据合规。
+    #   病灶：8/8 真实 trace 写 0-1 量纲，而 D2 只查文档 ⇒ 静默漏检。
+    #   契约：存储量纲统一 0-100（trace_schema.ROUTING_CONF_THRESHOLD=70）。
+    if work_root is not None:
+        rt_ok, rt_detail = _check_runtime_confidence_scale(work_root)
+        if not rt_ok:
+            bad.append(f"[运行数据] {rt_detail}")
+        notes.append(f"D2 运行数据子判：{rt_detail}")
     add("D2", "置信度量纲一致（0-100，不得残留 0-1 阈值写法）",
         not bad, "; ".join(bad[:8]))
 
@@ -932,13 +1008,22 @@ def main():
     ap.add_argument("--root", default=".")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--verbose", action="store_true")
+    # ★P0-2 ④：D2 运行数据量纲子判的数据源（{WORK_ROOT}/运行态/trace.jsonl）。
+    #   不传 ⇒ 该子判不执行（裸包校验场景无运行数据）；传入 ⇒ 执行。
+    ap.add_argument("--work-root", default=None,
+                    help="工作区根目录；提供后 D2 追加「运行数据量纲」子判")
     args = ap.parse_args()
     root = Path(args.root).resolve()
     if not root.is_dir():
         print(f"根目录不存在: {root}", file=sys.stderr)
         return 2
+    work_root = Path(args.work_root).resolve() if args.work_root else None
+    if work_root is not None and not work_root.is_dir():
+        print(f"工作区根目录不存在: {work_root}", file=sys.stderr)
+        return 2
     try:
-        items, failed, notes = check(root, verbose=args.verbose)
+        items, failed, notes = check(root, verbose=args.verbose,
+                                     work_root=work_root)
     except ReadError as e:
         # F3（2026-11-30）：扫描源读不出来 ⇒ 判据根本没跑完整，不得出报告。
         # 退出码 2 与 check_skill_frontmatter / check_test_prompts 的

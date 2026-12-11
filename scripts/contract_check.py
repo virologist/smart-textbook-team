@@ -951,6 +951,13 @@ def main() -> int:
     ap.add_argument('--verdict-reason', default='',
                     help='R2：裁决理由（写入 verdict_reason）')
     ap.add_argument('--json', action='store_true')
+    # ── ★P1-1（2026-12-11）：写副作用隔离 ────────────────────────────
+    ap.add_argument('--emit-trace', action='store_true',
+                    help='★P1-1：显式要求把条件产物核对结论写进 trace；'
+                         '默认**只读**（不写 trace）')
+    ap.add_argument('--read-only', action='store_true',
+                    help='★P1-1：强制只读模式；若与 --emit-trace 同给，'
+                         '以只读为准并告警')
     args = ap.parse_args()
 
     wr = Path(args.work_root).expanduser().resolve()
@@ -1002,6 +1009,17 @@ def main() -> int:
         print('ERROR  常规契约核对须给 --member', file=sys.stderr)
         return EXIT_INPUT_ERROR
 
+    # ── ★P1-1：历史取证目录 / 只读模式 ⇒ 拒绝写 trace ──────────────────
+    # 纪律：契约核对是**只读判据**，写 trace 必须显式授权；
+    # 历史取证目录（.omc/e2e-*）是取证基线，任何情况下不得污染。
+    archive = _is_historical_archive(wr)
+    if args.emit_trace and archive:
+        print(f'[ERROR] 检测到历史取证目录特征（{archive}）——'
+              f'拒绝写入 trace（会污染取证基线）。'
+              f'请复制到临时沙箱后再跑，或去掉 --emit-trace。',
+              file=sys.stderr)
+        return EXIT_INPUT_ERROR
+
     try:
         r = check_contract(wr, pkg_root, args.member, args.chapter,
                            produce=args.produce, mode=args.mode, slug=args.slug,
@@ -1020,57 +1038,102 @@ def main() -> int:
             for pth in r['conditional_skipped']:
                 print(f'  - {pth}')
     # ── ★I-3（v2.10.3）：条件产物核对结论落 trace（指标数据源）──────
-    # compute_metrics [12] conditional_artifacts_coverage 依赖本行：
+    # compute_metrics [12] conditional_artifacts_coverage 依赖此行：
     #   task_type=''-常规核对（trace.notes 标 conditional-skip）或
     #   --task-type 激活核对（notes 标 conditional-checked）。
-    # 失败不阻塞契约结论本身（观测增强——写失败 WARN 不阻断）。
-    # 实现说明：record_trace.py 无可编程 record() 入口（只有 CLI main），
-    # 故此处按同源口径（trace_schema 字段 + fcntl flock append）直接追加，
-    # 字段集与 §6.1 契约对齐；phase 用既有合法相位 CONTRACT 归属（观测行）。
-    try:
-        import fcntl
-        from datetime import datetime, timezone
-        trace_file = wr / '运行态' / 'trace.jsonl'
-        trace_file.parent.mkdir(parents=True, exist_ok=True)
-        now = datetime.now(timezone.utc).isoformat(timespec='milliseconds')
-        rec = {
-            'msg_id': f'{args.chapter}-contract-{args.member}-'
-                      f'{args.task_type or "default"}-{now}',
-            'task_id': f'{args.chapter}-contract-{args.member}'
-                       + (f'-{args.task_type}' if args.task_type else ''),
-            'correlation_id': args.chapter,
-            'from': 'contract_check', 'to': 'smart-textbook-team-team-lead',
-            'type': 'STATUS', 'outcome': 'OK' if r.get('ok') else 'PARTIAL',
-            'artifacts': [], 'blocking_open': [],
-            'task_type': args.task_type or None,
-            'notes': ('conditional-checked: ' + args.task_type if args.task_type
-                      else 'conditional-skip ('
-                           + str(len(r.get('conditional_skipped') or []))
-                           + ' skipped)'),
-            'phase': 'CONTRACT',
-            'start': now, 'ts': now,
-            'reasoning_chain': None, 'divergence': None,
-            'conditional': {
-                'skipped': r.get('conditional_skipped') or [],
-                'verdict': r.get('verdict'),
-            },
-        }
-        line = json.dumps(rec, ensure_ascii=False) + '\n'
-        with open(trace_file, 'a', encoding='utf-8') as f:
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX)
-            except (OSError, AttributeError):
-                pass
-            f.write(line)
-            f.flush()
-            try:
-                fcntl.flock(f, fcntl.LOCK_UN)
-            except (OSError, AttributeError):
-                pass
-    except Exception as _e:  # noqa: BLE001 —— 观测增强失败 WARN 不阻断
-        print(f'[WARN] 契约核对 trace 写入失败（不影响核对结论）: {_e}',
+    #
+    # ★P1-1（2026-12-11）：**默认只读，不再写 trace**。
+    # 病灶（诊断报告 P1-1）：旧实现每次运行契约核对都向
+    # `运行态/trace.jsonl` 追加一行 `phase=CONTRACT` 观测记录 ⇒
+    #   · 契约核对是**只读判据**，却有写副作用 ⇒ 「跑判据」污染「证据」；
+    #   · 真实历史取证目录（e2e-before/p1/after）被跑一次判据就多一行，
+    #     8 条 trace 变 9 条 ⇒ 取证基线不可复现（实测已污染并回滚）。
+    # 修法：
+    #   ① 默认**不写**（stdout 照常输出核对结论）；
+    #   ② 显式 `--emit-trace` 才写；
+    #   ③ 显式 `--read-only` 时若检测到写入需求 ⇒ 告警并拒绝；
+    #   ④ 检测到工作区含 `.omc/e2e-*`（历史取证目录）特征 ⇒ 拒绝写入并告警，
+    #      防止把历史基线搞脏。
+    if args.emit_trace and not args.read_only:
+        try:
+            _emit_contract_trace(wr, args, r)
+        except Exception as _e:  # noqa: BLE001 —— 观测增强失败 WARN 不阻断
+            print(f'[WARN] 契约核对 trace 写入失败（不影响核对结论）: {_e}',
+                  file=sys.stderr)
+    elif args.read_only and args.emit_trace:
+        print('[WARN] --read-only 与 --emit-trace 互斥：本次以只读为准，未写 trace',
               file=sys.stderr)
     return _EXIT.get(r.get('verdict'), EXIT_INPUT_ERROR)
+
+
+# ── ★P1-1：trace 写入隔离 ──────────────────────────────────────────────
+# 历史取证目录特征（任一命中即拒绝写 trace）：
+#   ① 路径含 `.omc` 段（原始取证根 tb-writer/.omc/…）
+#   ② 路径含 `e2e-*` 目录名（e2e-before / e2e-p1 / e2e-after 及其副本）
+#   ③ 路径含学习候补池目录（`候补` / 旧拼音残留 `le候补`）
+_E2E_ARCHIVE_MARK = '.omc'
+_E2E_DIR_PREFIX = 'e2e-'
+
+
+def _is_historical_archive(work_root: Path) -> str | None:
+    """判定 work_root 是否落在历史取证目录特征下。
+
+    返回命中的特征串（供告警展示），未命中返回 None。
+    """
+    parts = list(work_root.parts)
+    for i, p in enumerate(parts):
+        if p == _E2E_ARCHIVE_MARK:
+            return '/'.join(parts[i:])
+        if p.startswith(_E2E_DIR_PREFIX):
+            return '/'.join(parts[i:])
+    # 学习候补池路径（旧拼音残留 `le候补` 与规范 `候补` 都在范围内）
+    if '候补' in parts or 'le候补' in parts:
+        idx = max(i for i, p in enumerate(parts) if p in ('候补', 'le候补'))
+        return '/'.join(parts[idx:])
+    return None
+
+
+def _emit_contract_trace(wr: Path, args, r: dict) -> None:
+    """把条件产物核对结论写进 trace（仅在显式 --emit-trace 时调用）。"""
+    import fcntl
+    from datetime import datetime, timezone
+    trace_file = wr / '运行态' / 'trace.jsonl'
+    trace_file.parent.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(timezone.utc).isoformat(timespec='milliseconds')
+    rec = {
+        'msg_id': f'{args.chapter}-contract-{args.member}-'
+                  f'{args.task_type or "default"}-{now}',
+        'task_id': f'{args.chapter}-contract-{args.member}'
+                   + (f'-{args.task_type}' if args.task_type else ''),
+        'correlation_id': args.chapter,
+        'from': 'contract_check', 'to': 'smart-textbook-team-team-lead',
+        'type': 'STATUS', 'outcome': 'OK' if r.get('ok') else 'PARTIAL',
+        'artifacts': [], 'blocking_open': [],
+        'task_type': args.task_type or None,
+        'notes': ('conditional-checked: ' + args.task_type if args.task_type
+                  else 'conditional-skip ('
+                       + str(len(r.get('conditional_skipped') or []))
+                       + ' skipped)'),
+        'phase': 'CONTRACT',
+        'start': now, 'ts': now,
+        'reasoning_chain': None, 'divergence': None,
+        'conditional': {
+            'skipped': r.get('conditional_skipped') or [],
+            'verdict': r.get('verdict'),
+        },
+    }
+    line = json.dumps(rec, ensure_ascii=False) + '\n'
+    with open(trace_file, 'a', encoding='utf-8') as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX)
+        except (OSError, AttributeError):
+            pass
+        f.write(line)
+        f.flush()
+        try:
+            fcntl.flock(f, fcntl.LOCK_UN)
+        except (OSError, AttributeError):
+            pass
 
 
 if __name__ == '__main__':

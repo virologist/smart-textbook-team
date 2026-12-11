@@ -172,6 +172,11 @@ def test_negative_control_teeth():
                                        encoding="utf-8")
     shutil.copy(SCRIPT.parent / "_common.py", sandbox / "_common.py")
     shutil.copy(SCRIPT.parent / "_gate_criteria.py", sandbox / "_gate_criteria.py")
+    # ★P0-1（2026-12-11）：`_gate_criteria` 现从 SSOT `_label_syntax` import
+    #   LABEL_RE ⇒ 沙箱副本必须一并拷贝该依赖，否则负控制会以
+    #   `ModuleNotFoundError: No module named '_label_syntax'` 崩掉
+    #   ——崩 ≠ 判据红，负控制就失去意义（假通过）。
+    shutil.copy(SCRIPT.parent / "_label_syntax.py", sandbox / "_label_syntax.py")
     # PKG_ROOT = sandbox.parent，故归属表须放 sandbox 上一层（与脚本相对布局一致）
     (b / "references").mkdir(exist_ok=True)
     shutil.copy(REPO / "references" / "path-ownership.md", b / "references" / "path-ownership.md")

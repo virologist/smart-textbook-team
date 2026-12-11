@@ -31,11 +31,17 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 _HAN = re.compile(r"[\u4e00-\u9fff]")
 _FRONTMATTER = re.compile(r"\A---\s*\n.*?\n---\s*\n?", re.S)
 _BLOCK_MARK = re.compile(r"^\s*\[(图|表|习题位|习题\b)[^\n]*$", re.M)
 _INLINE_MARK = re.compile(r"\[(图|表|习题位|习题\s*\d+-\d+)[^\]]*\]")   # 行内变体（不独立成行的图表位）
-_INLINE_TAG = re.compile(r"\[(实|估|引|待核实)[^\]]*\]")
+# ★P0-1（2026-12-11）：数据标签剔除改走 SSOT `_label_syntax`。
+#   旧正则 `\[(实|估|引|待核实)[^\]]*\]` 本身已能覆盖 `[实：…]` 形态，
+#   但它是**本文件私有的第二份定义**——与门禁4 / R7 / 门禁3 各写一套，
+#   口径会随时间漂移。现统一 import SSOT，消除「同一概念两份定义」。
+from _label_syntax import LABEL_RE as _INLINE_TAG  # noqa: E402 — scripts 同目录
 _META_SECTION = re.compile(
     r"^#{1,6}\s*(数据缺口清单|缺口清单|裁决执行|引用统计|审查意见).*$", re.M)
 _HEADING = re.compile(r"^\s*#{1,6}\s.*$", re.M)

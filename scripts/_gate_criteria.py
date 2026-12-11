@@ -25,7 +25,11 @@ __all__ = [
 ]
 
 # ── 3.1：与 assemble_sections.py 旧实现逐字同形（行级口径）──────────────
-RE_DATA_TAG = re.compile(r"\[(?:实|估|引|待核实)")
+# ★P0-1（2026-12-11）：数据标签识别改走 SSOT `_label_syntax`——
+#   旧正则 `\[(?:实|估|引|待核实)` 是**第四份**私有定义，与门禁4 / R7 /
+#   count_net_words / compute_metrics 各写一套，口径必然漂移。
+#   SSOT 的 LABEL_RE 覆盖 `]` / `·X` / `：X` / `:X` 全部形态。
+from _label_syntax import LABEL_RE as RE_DATA_TAG  # noqa: E402 — scripts 同目录
 RE_PERCENT = re.compile(r"\d+(?:\.\d+)?\s*[%％]")
 RE_HEADING_LINE = re.compile(r"^\s{0,3}#{1,6}\s")
 RE_FIG_SLOT_LOOSE = re.compile(r"\[图\s*([^\]：:]{1,8})[：:]")

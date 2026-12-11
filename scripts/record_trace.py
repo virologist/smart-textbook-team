@@ -59,6 +59,8 @@ from trace_schema import (  # noqa: E402
     OUTCOME_ALIASES as _ALIASES,
     OUTCOME_VALUES as _KNOWN_OUTCOMES,
     normalize_outcome as _normalize,
+    normalize_routing_confidence,          # ★P0-2：量纲归一
+    SCHEMA_VERSION as _SCHEMA_VERSION,      # ★P2-1：schema 版本号
 )
 
 OUTCOME_ALIASES = _ALIASES
@@ -325,6 +327,13 @@ def main() -> int:
     if not phase and env_phase:
         phase = env_phase
 
+    # ── ★P0-2（2026-12-11）：路由置信度量纲归一 ─────────────────────────
+    # 历史真实 trace 落的是 0-1 量纲（0.85–0.95），而 task-router 与
+    # harness 信封声明的是 0-100 / 阈值 70 ⇒ 两套量纲并存 ⇒ 阈值比较全错。
+    # 写端统一到 0-100，并对换算过的记录打 confidence_scaled 标记。
+    routing_conf, routing_conf_scaled = normalize_routing_confidence(
+        args.routing_conf)
+
     rec = {
         'msg_id': msg_id,
         'task_id': args.task_id,
@@ -340,7 +349,10 @@ def main() -> int:
         'artifacts': [a.strip() for a in args.artifacts.split(',') if a.strip()],
         'blocking_open': [b.strip() for b in args.blocking_open.split(',') if b.strip()],
         'task_type': args.task_type,
-        'routing_confidence': args.routing_conf,
+        # ★P0-2（2026-12-11）：量纲归一——0-1 输入自动换算为 0-100，
+        #   换算过的记录置 confidence_scaled=True（可审计）。
+        'routing_confidence': routing_conf,
+        'confidence_scaled': routing_conf_scaled,
         'confidence': args.confidence,
         'gate_verdict': gate_verdict,
         'issues': [i.strip() for i in args.issues.split(',') if i.strip()],
@@ -353,6 +365,9 @@ def main() -> int:
         # ── ★G4（v2.10）：决策推理链与分歧记录（None 时 JSON 序列化为 null）──
         'reasoning_chain': reasoning_chain,
         'divergence': divergence,
+        # ── ★P2-1（2026-12-11）：schema 版本号 ──
+        # 无版本号 ⇒ 无法区分「字段缺失」与「老版本没这字段」。
+        'schema_version': _SCHEMA_VERSION,
     }
     if args.estimated:
         rec['estimated'] = True

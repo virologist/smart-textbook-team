@@ -212,6 +212,66 @@ def eval_routing_threshold(cases: list[dict]) -> list[dict]:
     return results
 
 
+def eval_routing_scale_consistency(cases: list[dict]) -> list[dict]:
+    """评**路由置信度量纲一致性**（★P0-2，2026-12-11）。
+
+    病灶（诊断报告 P0-2）：`task-router/SKILL.md` §2 Step 2 声明置信度为
+    **0-100**、阈值 70；而历史 8 条真实 trace 落的是 **0.85–0.95**（0-1 量纲）。
+    ⇒ 两套量纲并存 ⇒ 阈值比较全错（旧值永远 < 70 ⇒ 永远走升级分支），
+    且**外部无法从 trace 看出这条记录是哪套量纲**。
+
+    判据（kind = 'scale_consistency'）：
+      · 读入的 `routing_confidence` 经 SSOT `normalize_routing_confidence`
+        归一后，必须落在 0-100 区间；
+      · 归一后若做过换算（0-1 → 0-100），必须打 `confidence_scaled` 标记；
+      · 归一后必须与阈值 70 可比（≥ 阈值 ⇒ dispatch，< ⇒ escalate）。
+
+    这样：历史 0-1 trace 走读端归一 ⇒ 0.85 → 85（dispatch），
+    不再被误判为「永远升级」。
+
+    ★**期望值语义**（`expect.value`）：
+      · `value=True`  → 期望这条输入**合规**（判据通过）；
+      · `value=False` → 期望这条输入**不合规**（判据必须判红）。
+      后者是**负向用例**：它验证「判据能识别不合规量纲」，
+      自身判红**不是失败**——只有当它意外判绿时才是失败。
+    """
+    from trace_schema import (  # noqa: E402 — scripts 同目录
+        normalize_routing_confidence, ROUTING_CONF_THRESHOLD,
+    )
+    results = []
+    for c in cases:
+        args = c['args']
+        expect_value = c['expect'].get('value', True)
+        raw = args.get('routing_confidence')
+        scaled_flag = args.get('confidence_scaled')
+        norm, was_scaled = normalize_routing_confidence(raw)
+
+        # ① 归一后必须在 0-100 区间
+        in_range = (norm is None) or (0 <= norm <= 100)
+        # ② 换算过的必须带标记（若调用方声明了标记，则必须一致）
+        if scaled_flag is None:
+            mark_ok = True
+        else:
+            mark_ok = (bool(scaled_flag) == was_scaled)
+        # ③ 归一后必须与阈值可比（不能落在 0-1 区间里当 0-100 用）
+        comparable = (norm is None) or (norm > 1) or (norm == 0)
+        compliant = in_range and mark_ok and comparable
+        # 期望值语义：负向用例期望判红，正向用例期望判绿
+        ok = compliant if expect_value else (not compliant)
+        decision = (decide_by_confidence(norm, ROUTING_CONF_THRESHOLD)
+                    if norm is not None else 'N/A')
+        results.append({
+            'id': c['id'], 'component': c['component'], 'name': c['name'],
+            'ok': ok,
+            'detail': (f"原始={raw} 归一={norm}（换算={was_scaled}）"
+                       f"标记={scaled_flag} 阈值={ROUTING_CONF_THRESHOLD} "
+                       f"⇒ 决策={decision} 合规={compliant}"
+                       f" 期望={'合规' if expect_value else '不合规'}"
+                       + ('' if ok else ' ⇒ 判据未按期望判定')),
+        })
+    return results
+
+
 _ROUTER_CACHE: dict | None = None
 
 
@@ -572,6 +632,24 @@ def builtin_cases() -> list[dict]:
               {'kind': 'route_decision', 'value': 'escalate'},
               {'query': '帮我搞一下这章'}),
 
+        # ── 组件 1b：路由置信度量纲一致性（★P0-2）──
+        _case('PE-RS-01', 'routing-scale-consistency',
+              '0-1 量纲 0.85 ⇒ 归一为 85 并打换算标记',
+              {'kind': 'scale_consistency', 'value': True},
+              {'routing_confidence': 0.85, 'confidence_scaled': True}),
+        _case('PE-RS-02', 'routing-scale-consistency',
+              '0-100 量纲 85 ⇒ 原样保留、不打换算标记',
+              {'kind': 'scale_consistency', 'value': True},
+              {'routing_confidence': 85, 'confidence_scaled': False}),
+        _case('PE-RS-03', 'routing-scale-consistency',
+              '标记与实际换算不符 ⇒ FAIL（防谎报量纲）',
+              {'kind': 'scale_consistency', 'value': False},
+              {'routing_confidence': 0.85, 'confidence_scaled': False}),
+        _case('PE-RS-04', 'routing-scale-consistency',
+              'None ⇒ N/A，不判不合规',
+              {'kind': 'scale_consistency', 'value': True},
+              {'routing_confidence': None}),
+
         # ── 组件 2：熔断窗口 ──
         _case('PE-R2-01', 'circuit-breaker', '窗口内 E3=1 ⇒ CLOSED',
               {'value': 'CLOSED'}, {'outcomes': ['OK']}),
@@ -733,6 +811,7 @@ def eval_conditional_artifacts(cases: list[dict]) -> list[dict]:
 # ── 执行引擎 ─────────────────────────────────────────────────────────
 EVALUATORS = {
     'routing-threshold': eval_routing_threshold,
+    'routing-scale-consistency': eval_routing_scale_consistency,
     'circuit-breaker': eval_circuit_breaker,
     'budget-priority': eval_budget_priority,
     'section-topology': eval_section_topology,
@@ -838,6 +917,41 @@ def render(report: dict, threshold: float, verbose: bool) -> str:
     return '\n'.join(lines)
 
 
+def cases_from_trace(work_root: Path, chapter: str = '') -> list[dict]:
+    """从真实运行的 trace 生成量纲一致性用例（★P0-2 · V1 数据源）。
+
+    病灶背景：历史真实 trace 的 `routing_confidence` 落的是 0-1 量纲
+    （0.85–0.95），而协议声明 0-100 / 阈值 70 ⇒ 阈值比较全错。
+    本函数把每条真实记录转成一条 `scale_consistency` 用例，
+    使「历史 trace 是否全部合规」成为**可回归的判据**，
+    而不是一次性的人工观察。
+
+    用例语义：读端归一后必须落在 0-100 区间且与阈值可比。
+    """
+    from trace_schema import read_trace_lines  # noqa: E402 — scripts 同目录
+    trace_file = work_root / '运行态' / 'trace.jsonl'
+    if not trace_file.is_file():
+        return []
+    recs, _bad = read_trace_lines(trace_file)
+    out: list[dict] = []
+    for i, rec in enumerate(recs, 1):
+        if not isinstance(rec, dict):
+            continue
+        rc = rec.get('routing_confidence')
+        if rc is None:
+            continue
+        if chapter and not str(rec.get('correlation_id') or '').startswith(chapter):
+            continue
+        out.append(_case(
+            f'PE-RS-TRACE-{i:02d}', 'routing-scale-consistency',
+            f"真实 trace {rec.get('task_id')} 的 routing_confidence 量纲",
+            {'kind': 'scale_consistency', 'value': True},
+            {'routing_confidence': rc,
+             'confidence_scaled': rec.get('confidence_scaled')},
+        ))
+    return out
+
+
 def load_cases(path: Path) -> list[dict]:
     """加载外部用例集（JSON 数组）。"""
     try:
@@ -855,6 +969,9 @@ def load_cases(path: Path) -> list[dict]:
 def main() -> int:
     ap = argparse.ArgumentParser(description='protocol_eval — 协议组件离线评测')
     ap.add_argument('--cases', default='', help='外部用例集 JSON 路径（默认内置）')
+    ap.add_argument('--from-trace', default='', metavar='WORK_ROOT',
+                    help='★P0-2：从真实运行的 trace 生成量纲一致性用例'
+                         '（如 --from-trace <work-root>）')
     ap.add_argument('--component', default='', help='只评指定组件')
     ap.add_argument('--threshold', type=float, default=DEFAULT_THRESHOLD,
                     help=f'总分通过门槛（默认 {DEFAULT_THRESHOLD}）')
@@ -874,6 +991,9 @@ def main() -> int:
             cases = load_cases(Path(args.cases).expanduser())
         else:
             cases = builtin_cases()
+        # ★P0-2：追加真实 trace 量纲用例（与内置用例并存）
+        if args.from_trace:
+            cases = cases + cases_from_trace(Path(args.from_trace).expanduser())
     except ValueError as e:
         print(f'用例集错误: {e}', file=sys.stderr)
         return 3

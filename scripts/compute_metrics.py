@@ -40,8 +40,12 @@ from trace_schema import is_success
 # 此前它们在 _product_quality 的逐章循环内每章重编译——虽因 re 内部缓存实测
 # 收益极小（24,000 次仅 5.3ms），但外提是零风险的结构改进，不改判据语义。
 # 动态 trigger（依赖 profile §7 的 _domain_alt）仍留在循环内，按章重编译。
-_RE_LABEL = re.compile(r'\[(?:实|估|引|待核实)[^\]]*\]')
-_RE_LABEL_TAIL = re.compile(r'^[。！？\s]*\[(?:实|估|引|待核实)[^\]]*\]')
+# ★P0-1（2026-12-11）：数据标签正则改走 SSOT `_label_syntax`——
+#   消除「同一概念五份私有定义」造成的口径漂移。
+#   `_RE_LABEL_TAIL` 需匹配「句尾标签」形态（标签前只有标点/空白），
+#   故在 SSOT 标签正则上追加前导标点组。
+from _label_syntax import LABEL_RE as _RE_LABEL  # noqa: E402 — scripts 同目录
+_RE_LABEL_TAIL = re.compile(r'^[。！？\s]*' + _RE_LABEL.pattern)
 _RE_HAS_VALUE = re.compile(
     r'\d+(?:\.\d+)?\s*(?:%|％|倍|次|天|日|周|月|年|小时|分钟|'
     r'mg|kg|ml|L|羽|只|例|个|项|种|元|万元|亿|万|℃|度|克|吨)')
