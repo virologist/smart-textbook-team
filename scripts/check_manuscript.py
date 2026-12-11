@@ -56,11 +56,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # ★P0-1 补齐：可检索锚判定也上移到 SSOT（锚作用域 = 标签载荷 ∪ 后随窗口），
 #   原私有副本 `_has_retrievable_anchor` 已删除——同一概念只允许一份定义。
 from _label_syntax import (  # noqa: E402 — scripts 同目录
-    LABEL_RE, iter_labels, iter_body_labels, count_labels,
-    split_body_and_meta, find_meta_sections,
-    RE_SOURCE_ANCHOR, RE_OBSIDIAN, RE_LOCAL_FILE, RE_IMA, RE_STD_SKILL,
-    has_retrievable_anchor as _has_retrievable_anchor,
-    is_anchored_label, label_anchor_region, extract_anchor_identifiers,
+    iter_body_labels, split_body_and_meta, RE_SOURCE_ANCHOR, RE_OBSIDIAN, RE_LOCAL_FILE, RE_IMA, is_anchored_label, extract_anchor_identifiers,
 )
 
 try:
@@ -1155,7 +1151,6 @@ def check_quotation_tags(text: str, r: Result):
     语义层（结论是否被原文支持、有无过度外推）仍由 examiner R3 按
     `skills/citation-verify` 方法 4c 人工核——机械层只保证"来源可追"。
     """
-    tags = list(RE_QUOTE_TAG.finditer(text))
     # ★P0-1：改用 SSOT 正文区标签（元信息段自动排除）
     quote_labels = [lm for lm in iter_body_labels(text) if lm.type == '引']
     if not quote_labels:

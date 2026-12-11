@@ -19,7 +19,6 @@ import sys
 import textwrap
 from pathlib import Path
 
-import pytest
 
 PKG_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = PKG_ROOT / 'scripts'

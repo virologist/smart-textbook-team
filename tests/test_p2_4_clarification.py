@@ -177,13 +177,17 @@ class TestSpawnClarificationGate:
         assert '需求澄清前置闸门' in text
 
     def test_injection_lists_missing_items(self, tmp_path):
-        r = _spawn(tmp_path, MISSING_TASK)
+        # ★_spawn 的**副作用**是产出 out_prompt.md；这里只需副作用、
+        #   不需要返回码（返回码由上一个用例断言）⇒ 丢弃返回值即可。
+        #   ⚠不可删整行：删了副作用就没了（曾因此让本用例假红）。
+        _spawn(tmp_path, MISSING_TASK)
         text = (tmp_path / 'out_prompt.md').read_text(encoding='utf-8')
         assert '学段' in text, text[-2000:]
         assert '字数目标' in text, text[-2000:]
 
     def test_injection_forbids_guessing(self, tmp_path):
-        r = _spawn(tmp_path, MISSING_TASK)
+        # 同上：只要副作用产物，不要返回码。
+        _spawn(tmp_path, MISSING_TASK)
         text = (tmp_path / 'out_prompt.md').read_text(encoding='utf-8')
         assert '不得猜测' in text or '猜测式开工' in text
         assert 'blocked' in text

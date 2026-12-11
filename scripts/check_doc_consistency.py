@@ -99,7 +99,7 @@ from _common import ReadError, read_text  # noqa: E402  F3：读端 SSOT
 #   `trace_schema.ROUTING_CONF_THRESHOLD` 是唯一事实源（router §2 声明 70）。
 from trace_schema import (  # noqa: E402 — scripts 同目录
     ROUTING_CONF_THRESHOLD as CONF_THRESHOLD,
-    normalize_routing_confidence,
+
     read_trace_lines,
 )
 

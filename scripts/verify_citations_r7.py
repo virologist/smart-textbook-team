@@ -165,7 +165,7 @@ SENT_END = "。！？"
 #   ③ `[实·PMID:123]`   —— 分隔号变体
 # ANCHOR_RE 保留为兼容入口（外部调用点仍按 group(1) 取 PMID）。
 from _label_syntax import (  # noqa: E402 — scripts 同目录
-    LABEL_RE, iter_body_labels, iter_labels, iter_label_anchors,
+    LABEL_RE, iter_body_labels, iter_label_anchors,
 )
 
 # 兼容正则：仅匹配旧的 Markdown 链接式锚（保留给自检与外部调用）
@@ -420,7 +420,9 @@ def _num_variants(num: str):
     if "." not in num:
         return out
     try:
-        f = float(num)
+        # 仅做「是否为合法数值」的校验；结果不参与后续逻辑，
+        # 故不绑定变量（pyflakes 零告警要求：赋值后未使用会被判 unused）。
+        float(num)
     except ValueError:
         return out
     trimmed = num.rstrip("0").rstrip(".")

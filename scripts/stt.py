@@ -372,13 +372,13 @@ def cmd_spawn(args: argparse.Namespace) -> int:
             _ci = check_task_inputs(task_text)
             if not _ci['ok']:
                 _clause = build_need_input_clause(_ci['missing'])
-                print(f"\n=== P2-4 需求澄清前置检查 ===")
+                print("\n=== P2-4 需求澄清前置检查 ===")
                 print(f"5 项输入缺 {len(_ci['missing'])} 项：{_ci['missing']}")
                 print("→ 已在任务包尾部注入 NEED_INPUT 条款（成员不得猜测式开工）")
                 tmp_injected = _write_injected_task(task_file, task_text, _clause)
                 task_file = tmp_injected
             else:
-                print(f"\n=== P2-4 需求澄清前置检查 ===")
+                print("\n=== P2-4 需求澄清前置检查 ===")
                 print(f"5 项输入齐备：{_ci['declared']}（跳过澄清，按协议 §2）")
     except Exception as e:      # noqa: BLE001 — 闸门自身失效不得阻断派单
         print(f"[spawn:clarification] 5 项输入检查未能执行（{type(e).__name__}: {e}）"

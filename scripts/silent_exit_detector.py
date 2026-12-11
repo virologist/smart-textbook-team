@@ -37,9 +37,12 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from _common import ReadError, read_json, read_text  # noqa: E402 — 读端 SSOT
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+# ★读端三态契约 SSOT（_common）：本脚本读运行态 JSON 必须走 read_json，
+# 坏字节/非法 JSON 抛 ReadError（=「读不出」，环境故障）而非降级为空对象。
+from _common import read_json, ReadError  # noqa: E402 — scripts 同目录
 
 EXIT_OK = 0            # 产物已落盘（首版产物存在）
 EXIT_SILENT = 1        # 静默退出（T+90s 无产物）→ 按 E1 处置
@@ -73,7 +76,6 @@ def _now() -> datetime:
 def _contract_silent_s(work_root: Path, member: str, default: int) -> int:
     """从契约读 silent_exit_detect_s（缺省用 default）。"""
     try:
-        import json as _json
         from pathlib import Path as _Path
         p = _Path(__file__).resolve().parent.parent / 'references' / 'member-contracts.json'
         if not p.is_file():
@@ -92,7 +94,6 @@ def _contract_silent_s(work_root: Path, member: str, default: int) -> int:
 def _expected_artifacts(work_root: Path, member: str, chapter: str) -> list[str]:
     """从契约推导该成员本轮的预期产物路径（展开 {ch}）。"""
     try:
-        import json as _json
         from pathlib import Path as _Path
         p = _Path(__file__).resolve().parent.parent / 'references' / 'member-contracts.json'
         d = read_json(p)

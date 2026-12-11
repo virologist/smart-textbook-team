@@ -23,7 +23,6 @@
 from __future__ import annotations
 
 import json
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 from _common import ReadError, read_text  # noqa: E402 — 读端 SSOT

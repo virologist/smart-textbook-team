@@ -14,14 +14,12 @@
 
 PK-TEST-01：负控制必须整块摘除实现 ⇒ 本文件另设 test_negative_control_*。
 """
-import os
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-import pytest
 
 PKG_ROOT = Path(__file__).resolve().parent.parent
 EVAL = PKG_ROOT / 'tests' / 'test_smart_textbook_team.py'

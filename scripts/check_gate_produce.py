@@ -83,7 +83,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import ReadError, read_text  # noqa: E402
 # R-11：门禁 3 判据口径 SSOT（3.1 / 3.4 / 3.5 与节级、门禁 4 共用）
 from _gate_criteria import (  # noqa: E402
-    find_untagged_data_lines, caption_criteria, slot_criteria,
+    find_untagged_data_lines, slot_criteria,
     extract_item_ids, missing_checklist_ids,
     RE_DATA_TAG,
 )

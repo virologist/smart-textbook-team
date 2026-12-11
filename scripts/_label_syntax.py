@@ -111,7 +111,7 @@ _META_HEADINGS = (
     '引用统计', '数据缺口清单', '缺口清单', '裁决执行',
     '审查意见', '引用统计与核验', '统计', '核验记录',
 )
-_META_SECTION_RE = re.compile(
+META_SECTION_RE = re.compile(
     r'(?m)^#{1,6}\s*(?:' + '|'.join(_META_HEADINGS) + r')[^\n]*$'
 )
 
@@ -277,7 +277,7 @@ def find_meta_sections(text: str) -> list[tuple[int, int]]:
     fm = _FRONTMATTER_RE.match(text)
     if fm:
         spans.append((fm.start(), fm.end()))
-    for m in _META_SECTION_RE.finditer(text):
+    for m in META_SECTION_RE.finditer(text):
         start = m.start()
         # 该标题到下一个同级或更高级标题之间，都算元信息段
         level = len(re.match(r'#+', m.group(0)).group(0))
