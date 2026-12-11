@@ -583,54 +583,84 @@ def test_g31_shares_section_level_predicate():
     assert _crit(rep, "G3.1a")["pass"] is False
 
 
-def test_g34a_missing_figure_caption_fails():
-    """图位无对应题注 ⇒ rc=1 + G3.4a FAIL（复用 4.2a-图）。"""
+# ── ★P0-3（2026-12-11）：G3.4a–d 执行体口径改为文档声明的「编号连续」──
+# 病灶：文档（textbook-pipeline-workflow SKILL.md:504）判据 3.4 =
+#   「图表位与习题位编号连续」；旧执行体却判「每个图位都有对应图题注」。
+#   题注由 visual-instructional-designer 产于 figures/{图号}.md（VISUALIZE 相位），
+#   PRODUCE 相位的书稿天然只有图表位 ⇒ 旧执行体在整章模式**恒 FAIL**
+#   ⇒ `stt.py gate --phase produce` 对真实稿 exit 1（V2 基线）。
+#
+# 修法：执行体改判「编号连续 + 格式合法」；题注一一对应移交门禁 4（交付相位）。
+# 下组用例按**新口径**书写，并保留负向（跳号/非法格式/legacy 习题位必 FAIL）。
+
+
+def test_g34a_figure_slot_format_invalid_fails():
+    """图位编号格式非法（`[图 8-：…]`）⇒ rc=1 + G3.4a FAIL。"""
     b = _setup()
-    p = _write(GOOD + "\n[图 1-1：孤图]\n正文结束。\n", b)
+    p = _write(GOOD + "\n[图 1-：缺序号]\n正文结束。\n", b)
     r = _cli(p, ["--json"])
     assert r.returncode == 1, _out(r)
     c = _json_crit(r, "G3.4a")
-    assert c["pass"] is False and "缺题注的图位" in c["detail"], c
+    assert c["pass"] is False and "格式非法" in c["detail"], c
 
 
-def test_g34b_figure_caption_gap_fails():
-    """图题注 1-1 → 1-3 跳号 ⇒ rc=1 + G3.4b FAIL（复用 4.2b-图）。"""
+def test_g34b_figure_slot_gap_fails():
+    """图位 1-1 → 1-3 跳号 ⇒ rc=1 + G3.4b FAIL。"""
     b = _setup()
     p = _write(GOOD + """
 [图 1-1：首图]
-图 1-1 首图
 [图 1-3：末图]
-图 1-3 末图
 """, b)
     r = _cli(p, ["--json"])
     assert r.returncode == 1, _out(r)
     c = _json_crit(r, "G3.4b")
     assert c["pass"] is False and "断号处" in c["detail"], c
-    assert _json_crit(r, "G3.4a")["pass"] is True, "图位题注对应不应被误判失败"
 
 
-def test_g34c_missing_table_caption_fails():
-    """表位无对应题注 ⇒ rc=1 + G3.4c FAIL（复用 4.2a-表）。"""
+def test_g34b_missing_caption_does_not_fail_in_produce_phase():
+    """★P0-3 核心回归：PRODUCE 相位**缺图题注不得判 FAIL**。
+
+    这是本次修复的主目标——旧执行体在此恒 FAIL（真实稿 6 图 6 表全被判缺题注）。
+    题注校验归门禁 4（交付相位），此处只判编号连续。
+    """
     b = _setup()
-    p = _write(GOOD + "\n[表 2-1：孤表]\n正文结束。\n", b)
+    p = _write(GOOD + "\n[图 1-1：孤图]\n[表 2-1：孤表]\n正文结束。\n", b)
+    r = _cli(p, ["--json"])
+    assert r.returncode == 0, _out(r)
+    assert _json_crit(r, "G3.4a")["pass"] is True, _json_crit(r, "G3.4a")
+    assert _json_crit(r, "G3.4b")["pass"] is True, _json_crit(r, "G3.4b")
+
+
+def test_g34c_exercise_slot_gap_fails():
+    """习题位 8-1 → 8-3 跳号 ⇒ rc=1 + G3.4c FAIL。"""
+    b = _setup()
+    p = _write(GOOD + "\n[习题 1-1]\n[习题 1-3]\n", b)
     r = _cli(p, ["--json"])
     assert r.returncode == 1, _out(r)
     c = _json_crit(r, "G3.4c")
-    assert c["pass"] is False and "缺题注的表位" in c["detail"], c
+    assert c["pass"] is False and "断号处" in c["detail"], c
 
 
-def test_g34d_table_caption_gap_fails():
-    """表题注 2-1 → 2-3 跳号 ⇒ rc=1 + G3.4d FAIL（复用 4.2b-表）。"""
+def test_g34c_legacy_exercise_slot_fails():
+    """legacy `[习题位 …]` 写法 ⇒ G3.4c FAIL（书稿层只认 `[习题 {章}-{序}]`）。"""
+    b = _setup()
+    p = _write(GOOD + "\n[习题位 1-1：5题]\n", b)
+    r = _cli(p, ["--json"])
+    assert r.returncode == 1, _out(r)
+    c = _json_crit(r, "G3.4c")
+    assert c["pass"] is False and "legacy" in c["detail"], c
+
+
+def test_g34d_table_slot_gap_fails():
+    """表位 2-1 → 2-3 跳号 ⇒ rc=1 + G3.4b FAIL（图表位编号连续）。"""
     b = _setup()
     p = _write(GOOD + """
 [表 2-1：首表]
-表 2-1 首表
 [表 2-3：末表]
-表 2-3 末表
 """, b)
     r = _cli(p, ["--json"])
     assert r.returncode == 1, _out(r)
-    c = _json_crit(r, "G3.4d")
+    c = _json_crit(r, "G3.4b")
     assert c["pass"] is False and "断号处" in c["detail"], c
 
 

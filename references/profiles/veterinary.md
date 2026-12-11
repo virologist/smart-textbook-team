@@ -69,6 +69,25 @@ version: 1.1.0
 | 传染性法氏囊病 | 鸡法氏囊病 | IBD | ch03 | WOAH |
 | 大肠杆菌病 | 禽大肠杆菌病 | E. coli、Ecoli（作病名单独使用时） | ch01 | 兽药典 2020 版 |
 
+> **4.11e 英文对照豁免（★P0-4，2026-12-11）**：
+> 上表「禁用写法」列里的英文名（`Newcastle` / `AI` / `AIV` / `IBD` / `E. coli` …）
+> 指「**不得作为正文的正式称谓**」，**不等于**「不得出现在中英对照位」。
+> 教材标题与首见的规范写法是
+> `# 第八章 新城疫（Newcastle Disease）`——英文名紧邻中文标准名，
+> 属**中英对照位**，判据 4.11 记 advisory（detail 声明豁免处数），**不判 FAIL**。
+>
+> **豁免形态（全部满足才豁免）**：
+> ① 书名号内：`《Newcastle Disease》`
+> ② 紧邻中文标准名（左右 40 字符窗口内）：`新城疫（Newcastle Disease）`
+> ③ 圆括号/方括号包裹：`（Newcastle）` / `[Newcastle]`
+>
+> **部分命中仍 FAIL**：只要该禁用词还有**任何一次**独立出现（不在对照位），
+> 判据照样判 FAIL 并列出。判据保留牙齿，不是无条件放行。
+>
+> **口径归属**：实现见 `scripts/check_manuscript.py::check_terminology`
+> （`_english_parity_occurrences`）；判据定义见
+> `references/terminology-table.example.md` §3 的 4.11e 行。
+
 ### 5.2 章节结构（八要素 · 兽医/医学版 · 自 chapter-structure.md 逐字搬迁）
 
 > ADR-02 下沉：本表原为 `references/chapter-structure.md §1` 的「默认口径八要素」，
@@ -101,6 +120,7 @@ version: 1.1.0
 
 - number_triggers: 发病率、病死率、死亡率、剂量、浓度、免疫程序、日龄、效价、阳性率、感染率、保护率
 - conflict_metrics: 发病率、病死率、死亡率、阳性率、检出率、感染率
+- trigger_whitelist: 影响位置、缺口项、数据需求、指标名称、覆盖状态
 
 ### §7b. R7 核验实体词典（verify_citations_r7 判据层学科化 · v2.10.5 ★K）
 

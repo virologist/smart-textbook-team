@@ -83,9 +83,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import ReadError, read_text  # noqa: E402
 # R-11：门禁 3 判据口径 SSOT（3.1 / 3.4 / 3.5 与节级、门禁 4 共用）
 from _gate_criteria import (  # noqa: E402
-    find_untagged_data_lines, caption_criteria, extract_item_ids, missing_checklist_ids,
+    find_untagged_data_lines, caption_criteria, slot_criteria,
+    extract_item_ids, missing_checklist_ids,
+    RE_DATA_TAG,
 )
-from _profile_loader import load_section7, read_discipline  # noqa: E402
+from _profile_loader import (  # noqa: E402
+    load_section7, load_section7_whitelist, read_discipline,
+)
 
 # role_id 命名口径（role-assembly.md:43）：小写 kebab-case（连字符）。
 # 该正则同时排除：下划线（domain_expert）、空格与大写（Textbook Editor）、
@@ -102,17 +106,23 @@ RE_ROLE_ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 RE_FRONTMATTER = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
 
 # 判据名（打印用，与 SKILL.md 的表述对齐）
+# ★P0-3（2026-12-11）：G3.4a–d 的判据名同步改口径——
+#   旧名「每个图位都有对应图题注」是**执行体跑偏**时的名字（题注校验归门禁 4），
+#   文档声明的是「图表位与习题位编号连续」⇒ 判据名向文档对齐。
+# ★P0-5：G3.1a 判据名去掉「（无标签率=0）」——该括注与 detail 矛盾
+#   （无标签率=0 时判据应 PASS，但缺标签时又会 FAIL）；
+#   实际比率由**动态渲染**的「数据标签完整率 {n_lab}/{n_trig}」给出（见 _crit 的 name 覆盖）。
 NAMES = {
-    "G3.1a": "数据标签完整率（无标签率=0）",
+    "G3.1a": "数据标签完整率",
     "G3.3a": "角色团已声明且非空",
     "G3.3b": "role_id 存在且为 kebab-case",
     "G3.3c": "role_name 存在且非空",
     "G3.3d": "examines 存在且 ≥1 项",
     "G3.3e": "examines 元素均非空字符串",
-    "G3.4a": "每个图位都有对应图题注",
-    "G3.4b": "图题注编号连续（步长 1，无跳号）",
-    "G3.4c": "每个表位都有对应表题注",
-    "G3.4d": "表题注编号连续（步长 1，无跳号）",
+    "G3.4a": "图表位编号格式合法（{章}-{序}）",
+    "G3.4b": "图表位编号连续（步长 1，无跳号）",
+    "G3.4c": "习题位编号格式合法且全章流水号连续",
+    "G3.4d": "图表位/习题位齐备（无则 N/A）",
     "G3.5": "checklist 条目均在 alignment_report 中被勾稽",
 }
 
@@ -122,16 +132,51 @@ G34_IDS = ("G3.4a", "G3.4b", "G3.4c", "G3.4d")
 _NOT_EVALUABLE = "判据不成立：角色团未声明或为空，无从判定（不是通过）"
 
 
-def _crit(cid: str, passed: bool, detail: str, level: str | None = None) -> dict:
+def _crit(cid: str, passed: bool, detail: str, level: str | None = None,
+          name: str | None = None) -> dict:
     """构造单条判据结果（字段与 check_gate_design.py:63-67 同形，便于汇总层复用）。
 
     level 仅新判据使用：WARN（默认观察期）/ FAIL（--strict）/ N/A（无 checklist）。
     旧字段 id/name/pass/detail 保持不变，既有消费方无需改。
+
+    ★P0-5：新增 `name` 覆盖参数——G3.1a 的判据名须渲染实测分子/分母，
+    静态 NAMES 里那条「无标签率=0」不含实测值，读者无法判断覆盖规模。
     """
-    out = {"id": cid, "name": NAMES[cid], "pass": bool(passed), "detail": detail}
+    out = {"id": cid, "name": name or NAMES[cid], "pass": bool(passed),
+           "detail": detail}
     if level:
         out["level"] = level
     return out
+
+
+def _label_coverage(body: str, triggers: list[str] | None = None) -> tuple[int, int]:
+    """返回 (已带标签的数值陈述行数, 数值陈述总行数)。
+
+    分母 = 命中「学科触发词 或 数字+百分号」的**正文陈述行**（与
+    `find_untagged_data_lines` 的命中集合同口径，且同样排除图表位行 /
+    Markdown 表格行 / 元信息段）——否则分子分母口径不一致，
+    渲染出的完整率是假的。
+    """
+    from _gate_criteria import _meta_section_line_ranges, RE_FIG_SLOT_LINE, \
+        RE_TABLE_ROW_LINE, RE_HEADING_LINE, RE_PERCENT
+
+    triggers = triggers or []
+    meta_ranges = _meta_section_line_ranges(body)
+    total = labeled = 0
+    for i, line in enumerate(body.splitlines(), 1):
+        if RE_HEADING_LINE.match(line):
+            continue
+        if RE_FIG_SLOT_LINE.match(line) or RE_TABLE_ROW_LINE.match(line):
+            continue
+        if any(a <= i <= b for a, b in meta_ranges):
+            continue
+        hit = any(t and t in line for t in triggers) or bool(RE_PERCENT.search(line))
+        if not hit:
+            continue
+        total += 1
+        if RE_DATA_TAG.search(line):
+            labeled += 1
+    return labeled, total
 
 
 def _all_not_evaluable(reason: str) -> list:
@@ -282,6 +327,19 @@ def _load_triggers(draft_path: str) -> list[str]:
     return load_section7(work_root, discipline, "number_triggers")
 
 
+def _load_whitelist(draft_path: str) -> list[str]:
+    """3.1 触发词白名单：profile §7 `trigger_whitelist`（★P0-5）。
+
+    白名单词命中的行**不算数值陈述**（典型是表格列标题 / 清单条目名）。
+    读不到 ⇒ 空列表（**不放宽**判据，只是不额外豁免）。
+    """
+    p = Path(draft_path).resolve()
+    chapter = p.parent.name if p.parent.name.startswith("ch") else None
+    work_root = _infer_work_root(draft_path)
+    discipline = read_discipline(work_root, chapter=chapter)
+    return load_section7_whitelist(work_root, discipline)
+
+
 def _checklist_crit(draft_path: str, checklist: str | None,
                     alignment_report: str | None) -> dict:
     """G3.5：checklist ↔ alignment_report 条目 ID 集合勾稽（无 checklist ⇒ N/A）。"""
@@ -354,23 +412,37 @@ def check(draft_path: str, *, strict: bool = False,
     body = text[fm.end():] if fm else text
     try:
         eff_triggers = triggers if triggers is not None else _load_triggers(draft_path)
+        eff_whitelist = _load_whitelist(draft_path)
     except ReadError as e:
         return {"ok": False, "exit": 2, "criteria": [],
                 "error": f"学科 profile 读取失败，G3.1a 判据未执行：{e}"}
-    untagged = find_untagged_data_lines(body, eff_triggers)
+    untagged = find_untagged_data_lines(body, eff_triggers, eff_whitelist)
+    # ── ★P0-5：判据名动态渲染「数据标签完整率 {n_lab}/{n_trig}」──
+    #   病灶：旧判据名恒为「数据标签完整率（无标签率=0）」——**不含实测值**，
+    #   读者无法从门禁输出判断「这条判据到底覆盖了多少行」，
+    #   也无法区分「全书 0 条陈述」与「全书 400 条陈述且全覆盖」。
+    #   现渲染实测分子/分母，判据名本身即携带证据。
+    n_lab, n_trig = _label_coverage(body, eff_triggers)
+    crit_name = f"数据标签完整率 {n_lab}/{n_trig}"
     if untagged:
         detail = (f"{len(untagged)} 行数值陈述缺数据标签（正文行号: {untagged[:20]}"
                   f"{'…' if len(untagged) > 20 else ''}）")
         if not strict:
             detail += "；默认 WARN 观察期，--strict 转 FAIL"
         level = "FAIL" if strict else "WARN"
-        g31 = _crit("G3.1a", False, detail, level=level)
+        g31 = _crit("G3.1a", False, detail, level=level, name=crit_name)
     else:
-        g31 = _crit("G3.1a", True, "数值陈述均已带 [实]/[估]/[引]/[待核实] 标签")
+        g31 = _crit("G3.1a", True,
+                    "数值陈述均已带 [实]/[估]/[引]/[待核实] 标签", name=crit_name)
 
-    # ── G3.4a–d：直接搬运 check_manuscript 4.2a/4.2b（门禁 4 行为不变）──
-    caps = caption_criteria(text)
-    g34 = [_crit(cid, caps[cid]["pass"], caps[cid]["detail"]) for cid in G34_IDS]
+    # ── G3.4a–d：★P0-3 相位对齐——改判文档声明的口径 ─────────────────
+    #   文档（textbook-pipeline-workflow SKILL.md:504）判据 3.4 =
+    #     「图表位与习题位编号连续」；
+    #   旧执行体判「每个图位都有对应图题注」⇒ 题注（VISUALIZE 相位产出）
+    #   在 PRODUCE 相位天然缺失 ⇒ 真实稿恒 FAIL ⇒ 门禁 3 一次通过率 0%。
+    #   现改判编号连续 + 格式合法；题注一一对应移交门禁 4（交付相位）。
+    slots = slot_criteria(text)
+    g34 = [_crit(cid, slots[cid]["pass"], slots[cid]["detail"]) for cid in G34_IDS]
 
     # ── G3.5：checklist 集合勾稽（缺席 ⇒ N/A 且 rc=0）────────────────
     try:

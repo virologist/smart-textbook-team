@@ -499,6 +499,195 @@ def generate_provenance(work_root: Path, chapter: str, textbook: str, text: str)
     return out
 
 
+# ──────────────────────────────────────── 参考文献节自动生成（★P0-4 2026-12-11）
+#
+# 【病灶】装配链此前**只**生成溯源表（交付/xxx.溯源.md）与校稿结论节，
+# 但从不生成书稿正文里的「## 参考文献」节 ⇒ 交付稿缺参考文献节，
+#   · 判据 4.4「存在参考文献节」WARN；
+#   · 判据 4.12b「溯源行标识符在参考文献中存在」**恒 FAIL**——
+#     标识符明明在溯源表里，却因书稿正文没有参考文献节而判不合格。
+#   两者同源：缺参考文献节 ⇒ 4.12b 必红。
+#
+# 【修法】ASSEMBLE 时从已有核验产物自动合成「## 参考文献」节。
+#   数据源（按优先级，可叠加）：
+#     ① review/r7_result.json —— R7 核验器产出，含 title / journal / pmid
+#     ② review/r3_verification_log.md —— R3 核验日志「结果」列含
+#        「期刊 年份, DOI」形态，可补 r7 缺的 year
+#     ③ 溯源表标识符列 —— 兜底，只出标识符本身（无题名时按 GB/T 7714 允许的
+#        「题名缺失占位」形态，并显式标注，绝不编造题名）
+#   **绝不编造**：无法从核验产物还原的字段留空并标 `[题名缺失]`/`[年份缺失]`，
+#   由人工在书稿层补全——装配器不猜题名、不猜作者、不猜年份。
+#
+# 【输出格式】GB/T 7714-2015 风格：`[n] 题名[J]. 刊名, 年份. PMID:xxx.`
+#   判据 4.4b 要求每条含出版年份；年份缺失时写 `[年份缺失]`（不含 4 位年份
+#   ⇒ 4.4b 判 FAIL）——这正是「缺年份必须被拦」的设计意图，不是缺陷。
+RE_REFS_SECTION = re.compile(r"^##\s*参考文献\s*$", re.M)
+RE_YEAR_IN_TEXT = re.compile(r"(1[89]\d{2}|20\d{2})")
+RE_R3_RESULT_META = re.compile(r"核验通过\s*[（(]\s*([^，,；;）)]+?)\s*,\s*"
+                              r"(10\.\d{4,5}/[^\s，,；;）)]+)")
+
+
+def _r7_reference_meta(chapter_dir: Path) -> dict[str, dict]:
+    """从 review/r7_result.json 读文献元数据 → {pmid: {title, journal, doi}}。"""
+    out: dict[str, dict] = {}
+    p = chapter_dir / "review" / "r7_result.json"
+    if not p.is_file():
+        return out
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as e:
+        log(f"r7_result.json 解析失败（{type(e).__name__}）→ 参考文献节跳过该数据源",
+            "WARN")
+        return out
+    if not isinstance(data, list):
+        return out
+    for row in data:
+        if not isinstance(row, dict):
+            continue
+        pmid = str(row.get("pmid") or "").strip()
+        if not pmid:
+            continue
+        rec = out.setdefault(pmid, {"title": "", "journal": "", "doi": "", "year": ""})
+        if not rec["title"] and row.get("title"):
+            rec["title"] = str(row["title"]).strip().rstrip(".")
+        if not rec["journal"] and row.get("journal"):
+            rec["journal"] = str(row["journal"]).strip()
+    return out
+
+
+def _r3_reference_meta(chapter_dir: Path) -> dict[str, dict]:
+    """从 review/r3_verification_log.md 读「期刊 年份, DOI」→ {pmid: {...}}。"""
+    out: dict[str, dict] = {}
+    p = chapter_dir / "review" / "r3_verification_log.md"
+    if not p.is_file():
+        return out
+    for line in p.read_text(encoding="utf-8").splitlines():
+        s = line.strip()
+        if not s.startswith("|") or s.startswith("|--") or s.startswith("| 位置"):
+            continue
+        cells = [c.strip() for c in s.strip("|").split("|")]
+        if len(cells) < 4:
+            continue
+        ident, result = cells[1], cells[2]
+        m_pmid = re.search(r"PMID[:：]?\s*(\d{5,9})", ident)
+        if not m_pmid:
+            continue
+        pmid = m_pmid.group(1)
+        rec = out.setdefault(pmid, {"title": "", "journal": "", "doi": "", "year": ""})
+        m = RE_R3_RESULT_META.search(result)
+        if m:
+            head, doi = m.group(1).strip(), m.group(2).strip()
+            if not rec["doi"]:
+                rec["doi"] = doi
+            ym = RE_YEAR_IN_TEXT.search(head)
+            if ym and not rec["year"]:
+                rec["year"] = ym.group(1)
+            if not rec["journal"]:
+                # 「Pathogens 2020」→ 刊名取年份前部分
+                j = head[:ym.start()].strip(" ,;") if ym else head
+                if j:
+                    rec["journal"] = j
+    return out
+
+
+def _provenance_identifier_meta(prov_path: Path | None) -> list[str]:
+    """从溯源表读「标识符/来源」列 → 有序去重的标识符串列表（兜底用）。"""
+    if prov_path is None or not prov_path.is_file():
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for line in prov_path.read_text(encoding="utf-8").splitlines():
+        s = line.strip()
+        if not s.startswith("|") or s.startswith("|--") or s.startswith("| 序"):
+            continue
+        cells = [c.strip() for c in s.strip("|").split("|")]
+        if len(cells) < 5:
+            continue
+        ident = cells[3]
+        if ident in ("—", "", "待核实") or ident in seen:
+            continue
+        seen.add(ident)
+        out.append(ident)
+    return out
+
+
+def _format_reference_entry(ident: str, meta: dict) -> str:
+    """合成一条 GB/T 7714 风格参考文献。缺项显式标注，绝不编造。
+
+    形态：`[n] 题名[J]. 刊名, 年份. DOI: xxx, PMID: yyy.`
+    """
+    title = (meta.get("title") or "").strip().rstrip(". ")
+    journal = (meta.get("journal") or "").strip().rstrip(". ")
+    year = (meta.get("year") or "").strip()
+    doi = (meta.get("doi") or "").strip().rstrip(". ")
+    if not title:
+        title = f"[题名缺失] {ident}"
+    head = f"{title}[J]. {journal or '[刊名缺失]'}, {year or '[年份缺失]'}"
+    tail = []
+    if doi:
+        tail.append(f"DOI: {doi}")
+    m = re.search(r"PMID[:：]?\s*(\d{5,9})", ident)
+    if m:
+        tail.append(f"PMID: {m.group(1)}")
+    else:
+        tail.append(ident)
+    return head + ". " + ", ".join(tail) + "."
+
+
+def generate_reference_section(work_root: Path, chapter: str,
+                               md_path: Path, prov_path: Path | None = None) -> bool:
+    """装配时自动生成书稿正文「## 参考文献」节（★P0-4）。
+
+    幂等：已有参考文献节则跳过（不覆盖人工编辑过的内容）。
+    返回 True = 已写入（本章）；False = 跳过（已有节 / 无可核验来源）。
+    """
+    text = md_path.read_text(encoding="utf-8")
+    if RE_REFS_SECTION.search(text):
+        log("交付 md 已含参考文献节，跳过生成")
+        return False
+
+    chapter_dir = work_root / "章节" / chapter
+    meta_by_pmid: dict[str, dict] = {}
+    for src in (_r7_reference_meta(chapter_dir), _r3_reference_meta(chapter_dir)):
+        for pmid, rec in src.items():
+            cur = meta_by_pmid.setdefault(pmid, {"title": "", "journal": "",
+                                                  "doi": "", "year": ""})
+            for k, v in rec.items():
+                if not cur.get(k) and v:
+                    cur[k] = v
+
+    entries: list[str] = []
+    used: set[str] = set()
+    # ① 有元数据的文献（按 PMID 首次出现序）
+    for pmid, meta in meta_by_pmid.items():
+        ident = f"PMID:{pmid}"
+        entries.append(_format_reference_entry(ident, meta))
+        used.add(ident)
+    # ② 溯源表里其余标识符（无元数据 ⇒ 兜底形态，显式标缺）
+    for ident in _provenance_identifier_meta(prov_path):
+        if ident in used:
+            continue
+        # 与已有 PMID 条目去重：溯源表可能写 "PMID:33066232" 而上面已用同一 PMID
+        m = re.search(r"PMID[:：]?\s*(\d{5,9})", ident)
+        if m and f"PMID:{m.group(1)}" in used:
+            continue
+        entries.append(_format_reference_entry(ident, {}))
+        used.add(ident)
+
+    if not entries:
+        log("无可核验来源（r7_result.json / r3 日志 / 溯源表皆缺）→ "
+            "参考文献节未生成，判据 4.4/4.12b 将报缺", "WARN")
+        return False
+
+    section = ("\n\n## 参考文献\n\n"
+                + "\n".join(f"[{i}] {e}" for i, e in enumerate(entries, 1))
+                + "\n")
+    with md_path.open("a", encoding="utf-8") as f:
+        f.write(section)
+    log(f"参考文献节已生成：{md_path.name}（{len(entries)} 条）")
+    return True
+
+
 # ──────────────────────────────────────────── 校稿结论转写（v1.1.0 §4.2）
 def append_proofread_conclusion(work_root: Path, chapter: str, md_path: Path) -> bool:
     """把 PROOFREAD 三件套（校对后稿+修订记录）的结论转写进交付 md 的「校稿结论」节。
@@ -820,9 +1009,13 @@ def main() -> int:
         #  交付 md 是装配产物，重装不丢用户内容——draft.md 才是唯一编辑入口）
         log(f"交付 md 已存在但显式 --assemble → 从 章节/{chapter}/ 重新装配覆盖")
         md_path = assemble_md(work_root, chapter, args.textbook)
-    # 溯源表 + 校稿结论：装配路径都会补（md 已存在但缺结论时同样转写）
+    # 溯源表 + 参考文献节 + 校稿结论：装配路径都会补（md 已存在但缺结论时同样转写）
     cur = md_path.read_text(encoding="utf-8")
-    generate_provenance(work_root, chapter, args.textbook, cur)
+    prov_path = generate_provenance(work_root, chapter, args.textbook, cur)
+    # ★P0-4（2026-12-11）：参考文献节自动生成——
+    #   排在溯源表之后（溯源表是兜底数据源之一），排在校稿结论之前
+    #   （校稿结论是内部 QA 元数据，参考文献是书稿正式内容，顺序上先正文后 QA）。
+    generate_reference_section(work_root, chapter, md_path, prov_path)
     append_proofread_conclusion(work_root, chapter, md_path)
     log(f"输入 md：{md_path}")
 

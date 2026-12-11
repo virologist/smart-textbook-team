@@ -206,8 +206,16 @@ def cmd_gate(args: argparse.Namespace) -> int:
             sys.stderr.write("[gate:proofread] 需要 --work-root 与 --chapter\n")
             return 2
         extra = ["--strict"] if strict else []
+        # ★P0-4（2026-12-11）：把当前相位透传给门禁 4。
+        #   deliver 相位 = 终审，全部判据按 FAIL 语义；
+        #   proofread 相位 = 中途跑，「尚未发生的交付态缺项」（docx 未出、
+        #   溯源表未转写…）降级 WARN，避免中途诊断恒假红。
+        #   ★ 口径不写死：proofread 用真实相位名 PROOFREAD-R4（相位 SSOT 见
+        #   progress.PHASE_ORDER），deliver 用 DELIVER。
+        crit_phase = "DELIVER" if phase == "deliver" else "PROOFREAD-R4"
         return _run("check_manuscript.py",
-                    ["--work-root", work_root, "--chapter", chapter, *extra])
+                    ["--work-root", work_root, "--chapter", chapter,
+                     "--phase", crit_phase, *extra])
 
     if phase == "cross":
         affected = args.affected_from or chapter

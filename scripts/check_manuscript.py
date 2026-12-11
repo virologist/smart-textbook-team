@@ -141,13 +141,112 @@ RE_NEW_SECTION = re.compile(r"^#{2,4}\s*[^\n]*新增[^\n]*$", re.M)
 
 
 
+# ★P0-4（2026-12-11）：相位感知——「门禁 4」在不同相位下语义不同。
+#
+# 【病灶】门禁 4 是 DELIVER 相位的**终审门**，但历史上它只有一种口径：
+#   所有 FAIL 一律算 FAIL、--strict 一律 exit 1。缺陷有二：
+#   ① **早跑假红**：PRODUCE / VERIFY / PROOFREAD 中途跑门禁 4，
+#      会因「docx 还没生成」「溯源表还没转写」「校稿结论还没出」等
+#      **尚未发生**的交付态缺项而判 FAIL——但那些缺项此刻本就不该存在。
+#      结果：早跑得到的结论恒为「一堆 FAIL」，无法用于诊断当前轮次的真实问题。
+#   ② **口径不可辨**：输出里 FAIL 与「本阶段本来就没有」的缺项混在一起，
+#      人读不出哪些是「真缺陷」哪些是「还没到那一步」。
+#
+# 【新语义】判据 ID → 归属相位。`--phase` 指定当前相位：
+#   · 归属相位 == 当前相位（或晚于当前相位的交付态判据）→ 保持 FAIL 语义；
+#   · 归属相位晚于当前相位 → 降级为 WARN（detail 前缀「早跑豁免：」）；
+#   · --phase 不给 → 保持历史口径（全部 FAIL），**不破坏既有调用方**。
+#
+# 【相位归属怎么定】按「该判据要求的产物在哪个相位才必然存在」：
+#   · 4.0 frontmatter / 4.1 标题 / 4.3 交叉引用 / 4.8 习题位 / 4.9 思政
+#     → PRODUCE-R1（写作期即必须成立）
+#   · 4.2 题注 ↔ 图位一一对应 → VISUALIZE（题注由 VISUALIZE 产出，
+#     PRODUCE 相位天然缺失 ⇒ 与 P0-3 同源的相位错配，这里一并归位）
+#   · 4.4 参考文献 → ASSEMBLE
+#   · 4.5/4.6 docx 与图数 → DELIVER
+#   · 4.10 数据图 notebook → VISUALIZE
+#   · 4.11 术语 → PRODUCE-R1
+#   · 4.12 溯源表 / 4.12b / 4.12d → ASSEMBLE
+#   · 4.13a 修订标记 → PROOFREAD-R4；4.13b md==docx 修订数 → DELIVER；
+#     4.13c 校稿结论 → ASSEMBLE（PROOFREAD 转写）
+#   · 4.14 R5 硬门槛 → PROOFREAD-R5
+PHASE_ORDER = [
+    "PRODUCE-R1", "VERIFY-R1", "PRODUCE-R2", "VERIFY-R2",
+    "PRODUCE-R3", "VERIFY-R3", "PROOFREAD-R4", "PROOFREAD-R5",
+    "CONSOLIDATION", "VISUALIZE", "ASSEMBLE", "DELIVER", "LEARN",
+]
+
+# 判据 ID（精确或前缀）→ 该判据「归属相位」（即产物在哪个相位才必然存在）
+_CRIT_PHASE: dict[str, str] = {
+    "4.0": "PRODUCE-R1", "4.1": "PRODUCE-R1", "4.3": "PRODUCE-R1",
+    "4.4": "ASSEMBLE", "4.4a": "ASSEMBLE", "4.4b": "ASSEMBLE",
+    "4.7": "PRODUCE-R1", "4.8": "PRODUCE-R1", "4.8b": "PRODUCE-R1",
+    "4.9": "PRODUCE-R1", "4.10": "VISUALIZE", "4.10e": "VISUALIZE",
+    "4.11": "PRODUCE-R1",
+    "4.12": "ASSEMBLE", "4.12b": "ASSEMBLE", "4.12c": "ASSEMBLE",
+    "4.12d": "PRODUCE-R1",
+    "4.13a": "PROOFREAD-R4", "4.13b": "DELIVER", "4.13c": "ASSEMBLE",
+    "4.13d": "DELIVER",
+    "4.14": "PROOFREAD-R5",
+    "4.5": "DELIVER", "4.5d": "DELIVER",
+    "4.6a": "DELIVER", "4.6b": "DELIVER", "4.6c": "DELIVER", "4.6d": "DELIVER",
+}
+# 4.2 题注判据：归 VISUALIZE 相位（题注由 VISUALIZE 产出）。
+#   ★P0-4：与 P0-3 同源问题——PRODUCE 相位书稿只有图位、无题注，
+#   4.2a「每个图位都有对应图题注」恒 FAIL ⇒ 早跑假红。
+_CRIT_PHASE["4.2-图"] = "VISUALIZE"
+_CRIT_PHASE["4.2-表"] = "VISUALIZE"
+_CRIT_PHASE["4.2a-图"] = "VISUALIZE"
+_CRIT_PHASE["4.2a-表"] = "VISUALIZE"
+_CRIT_PHASE["4.2b-图"] = "VISUALIZE"
+_CRIT_PHASE["4.2b-表"] = "VISUALIZE"
+
+
+def _crit_phase(cid: str) -> str | None:
+    """判据 ID → 归属相位；精确命中优先，其次按「长前缀 + 段首」兜底。"""
+    if cid in _CRIT_PHASE:
+        return _CRIT_PHASE[cid]
+    # 段首匹配：4.12d → 4.12；4.6a → 4.6（但 4.6 已在表中，会先被精确命中）
+    for k, v in _CRIT_PHASE.items():
+        if cid.startswith(k + "."):
+            return v
+    return None
+
+
 class Result:
-    def __init__(self):
+    """判据结果容器。
+
+    ★P0-4：`phase` 生效时，「归属相位晚于当前相位」的 FAIL 自动降级为 WARN
+    （detail 前缀「早跑豁免：」），用于区分「真缺陷」与「还没到那一步的交付态缺项」。
+    """
+
+    def __init__(self, phase: str | None = None):
         self.items: list[dict] = []
+        self.phase = phase or ""
+        self._phase_idx = (PHASE_ORDER.index(phase)
+                           if phase in PHASE_ORDER else -1)
+
+    def _demote(self, cid: str, level: str, detail: str) -> tuple[str, str]:
+        """相位早跑豁免：返回 (level, detail)。"""
+        if level != "FAIL" or self._phase_idx < 0:
+            return level, detail
+        cp = _crit_phase(cid)
+        if not cp or cp not in PHASE_ORDER:
+            return level, detail
+        ci = PHASE_ORDER.index(cp)
+        if ci <= self._phase_idx:
+            return level, detail
+        return "WARN", (f"早跑豁免（该判据归属 {cp} 相位，当前 {self.phase}）；"
+                       + (detail or ""))
 
     def add(self, cid: str, desc: str, ok: bool, detail: str = "", level: str = "FAIL"):
-        self.items.append({"id": cid, "desc": desc, "ok": bool(ok),
-                           "detail": detail, "level": level if not ok else "PASS"})
+        if ok:
+            self.items.append({"id": cid, "desc": desc, "ok": True,
+                               "detail": detail, "level": "PASS"})
+            return
+        lv, dt = self._demote(cid, level, detail)
+        self.items.append({"id": cid, "desc": desc, "ok": False,
+                           "detail": dt, "level": lv})
 
     def warn(self, cid: str, desc: str, detail: str = ""):
         self.add(cid, desc, False, detail, level="WARN")
@@ -686,6 +785,125 @@ def _occurrences(hay: str, needle: str) -> list[tuple[int, int]]:
     return out
 
 
+# ★P0-4（2026-12-11）：4.11 英文对照豁免 + **检查范围**收窄到正文区。
+#
+# 【范围病灶】4.11 此前扫描**整篇文本**（含 frontmatter、参考文献节、
+#   校稿结论节、文末元信息段）。后果：
+#   ① 参考文献节的**英文题名**天然含疾病英文名
+#      （`[1] Insights into ... of Class II Newcastle Disease Virus in China[J].`）
+#      ⇒ 「Newcastle」被判为「正文拿英文名当称谓」⇒ 恒 FAIL；
+#   ② frontmatter 的「章节标题: 第八章 新城疫（Newcastle Disease）」同样被扫；
+#   ③ 文末元信息段里的口径自述（「[实] 10 处」等）也被扫。
+#   4.11 的本义是「**正文**术语一致性」——参考文献是题录、元信息是自述，
+#   都不是正文 ⇒ 必须排除。
+#
+# 【新范围】正文检查区 = 挖空 frontmatter + 文末元信息段（SSOT 口径）
+#   + `## 参考文献` 节 + `## 校稿结论` 节。挖空用空格占位保持索引对齐。
+RE_REFS_SECTION_SCAN = re.compile(r"^##\s*参考文献\s*$", re.M)
+RE_PROOFREAD_SECTION_SCAN = re.compile(r"^##\s+校稿结论\s*$", re.M)
+
+
+def _terminology_scope(text: str) -> str:
+    """4.11 的正文检查区（挖空非正文段，空格占位保持索引对齐）。"""
+    body, _ = split_body_and_meta(text)
+    buf = list(body)
+    for rx in (RE_REFS_SECTION_SCAN, RE_PROOFREAD_SECTION_SCAN):
+        for m in rx.finditer(text):
+            # 该节从标题行到下一个同级标题（或文末）之间的内容全部挖空
+            nxt = re.search(r"^##\s", text[m.end():], re.M)
+            end = m.end() + (nxt.start() if nxt else len(text) - m.end())
+            for i in range(m.start(), min(end, len(buf))):
+                if buf[i] != '\n':
+                    buf[i] = ' '
+    return ''.join(buf)
+
+
+# ★P0-4（2026-12-11）：4.11 禁用词「英文对照豁免」——识别**英文对照位**。
+#
+# 【病灶】术语表把英文名列为禁用写法（新城疫 → 禁用「Newcastle」），
+# 理由是正文不应拿英文名当正式称谓。但教材标题写成
+#   `# 第八章 新城疫（Newcastle Disease）`
+# 是**标准的中英对照写法**，英文名紧邻中文标准名出现，属规范要求的对照位，
+# 却被禁用词判据判 FAIL ⇒ 真实稿恒红、且无法通过改稿消除（改标题就丢了对照）。
+#
+# 【豁免口径】英文对照位 = 禁用词的**每一次出现**都处于下列任一形态：
+#   ① 书名号内：`《Newcastle Disease》`
+#   ② 紧邻中文标准名（左右任一侧距离 ≤ 邻接窗口内）：
+#      `新城疫（Newcastle Disease）` / `（Newcastle Disease）新城疫`
+#   ③ 圆括号/方括号包裹：`（Newcastle）` / `[Newcastle]`
+# 全部命中 → 该禁用词记 advisory（detail 声明豁免次数），**不 FAIL**；
+# 部分命中 → 仍有独立出现 ⇒ 维持 FAIL（判据有牙齿）。
+#
+# 【窗口定义】邻接窗口 = 紧邻括号内的连续中文/英文对照串。
+#   取「标准写法」与禁用词的**最近距离**：禁用词起始位置左侧 40 字符、
+#   右侧 40 字符内若出现标准写法 ⇒ 判为对照位。
+#   40 字符 ≈ 一个中文标题短语的量级，足以覆盖
+#   `（Newcastle Disease）` 与 `新城疫（Newcastle Disease）`，
+#   又不至于让相隔整段的两个词互相豁免。
+_ADJACENCY_WINDOW = 40
+# 括号包裹形态（中文/英文全角半角皆收）
+RE_PAREN_WRAPPED = re.compile(r"[（(【\[]\s*[^）)】\]]{0,40}\s*[）)】\]]")
+# 书名号形态
+RE_BOOK_TITLE = re.compile(r"《[^》]{0,80}》")
+
+
+def _norm_ident(ident: str) -> str:
+    """标识符规范化（★P0-4）——统一 PMID/DOI 的书写形态后再做集合比较。
+
+    病灶：同一标识符在不同位置写法不同 ⇒ 集合比较假红：
+      · 正文/参考文献节 `10.3390/pathogens9100837.`（句末带句点）
+      · 溯源表 `10.3390/pathogens9100837`（无句点）
+    ⇒ 4.12「唯一标识符覆盖」判未覆盖 ⇒ 假红。
+    规则：
+      · PMID → `PMID:<数字>`（去掉冒号后空格与全角冒号）
+      · DOI  → 小写 + 去尾部句点/空白（DOI 路径末段的 `.` 是合法字符，
+        但句末标点形态与「结尾即句点」不可区分 ⇒ 统一去尾点，
+        与 CrossRef 输出的 canonical 形态一致）
+    """
+    s = (ident or "").strip()
+    m = re.match(r"^PMID[:：]?\s*(\d{5,9})$", s, re.I)
+    if m:
+        return f"PMID:{m.group(1)}"
+    if re.match(r"^10\.\d{4,5}/", s):
+        return s.rstrip(". ").lower()
+    return s
+
+
+def _english_parity_occurrences(text: str, banned: str, std: str) -> tuple[list, list]:
+    """返回 (独立出现区间, 英文对照位区间)。
+
+    「独立出现」= 禁用词出现但**不**处于任何对照形态（书名号 / 括号包裹 /
+    紧邻标准写法）。「对照位」= 处于上述形态之一。
+
+    仅对**含 ASCII 字母**的禁用词生效（英文对照位只可能发生在英文名上；
+    中文禁用词如「禽流感（AI）」的括号形态由括号规则覆盖）。
+    """
+    spans = _occurrences(text, banned)
+    if not spans:
+        return [], []
+    # 预扫对照形态区间
+    cover: list[tuple[int, int]] = []
+    for m in RE_BOOK_TITLE.finditer(text):
+        cover.append((m.start(), m.end()))
+    for m in RE_PAREN_WRAPPED.finditer(text):
+        cover.append((m.start(), m.end()))
+    # 紧邻标准写法：禁用词起点左右窗口内出现标准写法 ⇒ 该次出现为对照位
+    std_spans = _occurrences(text, std) if std else []
+    independent, parity = [], []
+    for (s, e) in spans:
+        is_parity = False
+        for (c0, c1) in cover:
+            if c0 <= s and e <= c1:
+                is_parity = True
+                break
+        if not is_parity and std_spans:
+            lo, hi = max(0, s - _ADJACENCY_WINDOW), min(len(text), e + _ADJACENCY_WINDOW)
+            if any(hi > s0 and s1 > lo for s0, s1 in std_spans):
+                is_parity = True
+        (parity if is_parity else independent).append((s, e))
+    return independent, parity
+
+
 def check_terminology(text: str, r: Result, chapter: str = "",
                       work_root: Path | None = None, discipline: str = ""):
     """禁用写法零出现 + 同章内标准写法与别名不并存 + 表内标准写法唯一（4.11d）
@@ -712,7 +930,11 @@ def check_terminology(text: str, r: Result, chapter: str = "",
         r.add("4.11", "术语一致性校验（术语表无有效条目，N/A）", True, warn)
         return
     bad_banned, bad_coexist, exempted, early_used = [], [], [], []
+    parity_exempt: list[str] = []
     cur_no = _chapter_num(chapter)
+    # ★P0-4：4.11 只查**正文区**——参考文献节 / 校稿结论节 / frontmatter /
+    #   文末元信息段全部排除（否则英文题名里的 "Newcastle" 恒判违规）。
+    scope = _terminology_scope(text)
     for std, alias, banned_list, first_seen in rows:
         for b in banned_list:
             if not b:
@@ -720,9 +942,15 @@ def check_terminology(text: str, r: Result, chapter: str = "",
             # 词界匹配：纯 ASCII 词用 \b（AI 不命中 AIV/E.coli 的 coli），
             # 含中文的词用原样子串（中文无词界概念）
             if re.fullmatch(r"[A-Za-z0-9 .\-]+", b):
-                if re.search(rf"(?<![A-Za-z0-9]){re.escape(b)}(?![A-Za-z0-9])", text):
-                    bad_banned.append(b)
-            elif b in text:
+                if re.search(rf"(?<![A-Za-z0-9]){re.escape(b)}(?![A-Za-z0-9])", scope):
+                    # ★P0-4：英文对照位豁免——`新城疫（Newcastle Disease）` 这类
+                    # 规范中英对照写法不应判 FAIL。独立出现（不在对照位）才 FAIL。
+                    indep, parity = _english_parity_occurrences(scope, b, std)
+                    if indep:
+                        bad_banned.append(b)
+                    elif parity:
+                        parity_exempt.append(f"{b}（英文对照位 {len(parity)} 处）")
+            elif b in scope:
                 bad_banned.append(b)
         # 4.11b 并存判定（P1-2 真实章节修正：子串误判）
         # 旧实现 `std in text and alias in text` 在别名是标准写法**子串**时恒真：
@@ -731,9 +959,9 @@ def check_terminology(text: str, r: Result, chapter: str = "",
         # 新语义：**独立出现才算并存**——逐个定位别名出现位置，若全部被标准写法
         # 的出现区间覆盖，说明只是长形式的一截，不算两种写法并存；
         # 存在未被覆盖的独立出现 → 真并存 → FAIL。
-        if alias and alias != "—" and std in text:
-            std_spans = _occurrences(text, std)
-            standalone = [(a0, a1) for a0, a1 in _occurrences(text, alias)
+        if alias and alias != "—" and std in scope:
+            std_spans = _occurrences(scope, std)
+            standalone = [(a0, a1) for a0, a1 in _occurrences(scope, alias)
                           if not any(s0 <= a0 and a1 <= s1 for s0, s1 in std_spans)]
             # 包含关系豁免：两句互为子串时"独立出现"无法从字符串层判定（长形式
             # 一定含短形式），此时 4.11b 降级为 advisory，只在 detail 声明不外判
@@ -747,7 +975,7 @@ def check_terminology(text: str, r: Result, chapter: str = "",
         # 读者还没读到全称就先见到简称/专业名）。声明为 `—` 或无法解析 → 不判。
         declared_no = _chapter_num(first_seen)
         if cur_no is not None and declared_no is not None and cur_no < declared_no:
-            if std in text:
+            if std in scope:
                 early_used.append(f"{std}（声明首见 {first_seen}，本章 ch{cur_no:02d} 已用）")
     dup = len(rows) - len({s for s, *_ in rows})
     ok = not bad_banned and not bad_coexist and dup == 0 and not early_used
@@ -755,7 +983,9 @@ def check_terminology(text: str, r: Result, chapter: str = "",
              (f"标准写法与别名并存: {bad_coexist} " if bad_coexist else "") + \
              (f"表内标准写法重复 {dup} 行（4.11d） " if dup else "") + \
              (f"早于声明首章出现（4.11c）: {early_used} " if early_used else "") + \
-             (f"包含关系豁免 4.11b: {exempted}" if exempted else "")
+             (f"包含关系豁免 4.11b: {exempted} " if exempted else "") + \
+             (f"英文对照位豁免 4.11e（advisory）: {parity_exempt} "
+              if parity_exempt else "")
     r.add("4.11", f"术语一致性（对照 {source} {len(rows)} 条术语）", ok,
           detail.strip() or "全部通过" + (f"；{warn}" if warn else ""))
 
@@ -782,7 +1012,12 @@ def check_provenance(text: str, work_root: Path, chapter: str, md_path: Path, r:
     #   与文末元信息段（口径自述里的「[实] 10 处」不是标签）。
     body_labels = list(iter_body_labels(text))
     n_shi = sum(1 for lm in body_labels if lm.type == '实')
-    ids_in_text = set(re.findall(r"(PMID[:：]?\s*\d{5,9}|10\.\d{4,5}/\S+)", text))
+    # ★P0-4 修回归：DOI 抽取尾随标点。
+    #   旧式 `10\.\d{4,5}/\S+` 会把句末标点吞进标识符
+    #   （参考文献条目 `... DOI: 10.3390/xxx, PMID: 123` ⇒ 抽出 `10.3390/xxx,`），
+    #   与溯源表里的 `10.3390/xxx` 不匹配 ⇒ 4.12「唯一标识符覆盖」假红。
+    #   现按 DOI 合法字符集截断（RFC 后缀段允许 `.` `-` `_` `:` `/` `;` `(` `)` `+`）。
+    ids_in_text = set(re.findall(r"(PMID[:：]?\s*\d{5,9}|10\.\d{4,5}/[^\s,，;；。、)）\]]+)", text))
     # 交付目录下的溯源表（文件名含「溯源」且含章号）
     # N2（2026-12-01 审计修复）：多命中 = 歧义，必须 fail-closed 而非静默取第一个。
     # 病史（沙箱四轮实证）：Path.glob 返回顺序 = APFS 目录项哈希序（非字母序、
@@ -832,15 +1067,27 @@ def check_provenance(text: str, work_root: Path, chapter: str, md_path: Path, r:
                  and not l.strip().startswith("| 序")]
     ids_in_prov = set()
     for s in rows_prov:
-        for ident in re.findall(r"(PMID[:：]?\s*\d{5,9}|10\.\d{4,5}/\S+)", s):
-            ids_in_prov.add(re.sub(r"(PMID)[:：]?\s*", r"\1:", ident))
-    ids_text_norm = {re.sub(r"(PMID)[:：]?\s*", r"\1:", i) for i in ids_in_text}
+        for ident in re.findall(r"(PMID[:：]?\s*\d{5,9}|10\.\d{4,5}/[^\s,，;；。、)）\]]+)", s):
+            ids_in_prov.add(_norm_ident(ident))
+    ids_text_norm = {_norm_ident(i) for i in ids_in_text}
     uncovered = ids_text_norm - ids_in_prov
     # E3（红队 H4 修复）：SKILL §4.1 判据③「标识符在参考文献中存在」此前零实现——
     # 溯源行可写 FAKE-DOI-999 而行数对齐全绿。现机械核验：溯源行「标识符/来源」列的
     # PMID/DOI/ISBN 或中文源名须能在正文「参考文献」节或溯源表自身的核验状态中对应。
     refs_sec = re.split(r"^##\s*参考文献\s*$", text, flags=re.M)
     refs_body = refs_sec[1] if len(refs_sec) > 1 else ""
+    # ★P0-4（2026-12-11）：4.12b 口径放宽为「标识符存在于**溯源表或参考文献节任一**
+    # 即 PASS」。
+    # 【病灶】旧口径只查正文 `## 参考文献` 节 ⇒ 两种真实稿必假红：
+    #   ① 书稿把溯源登记内嵌在正文（`## 溯源表` 节）而参考文献节由文末自动生成
+    #      或另立文件 —— 标识符明明在书稿里，却因不在「参考文献」节而判 FAIL；
+    #   ② 装配链尚未跑到 ASSEMBLE（参考文献节还没生成）⇒ 早跑恒红。
+    # 【新口径】可核验清单 = 正文「参考文献」节 ∪ 正文内嵌「溯源表」节，
+    #   命中任一即 PASS；两处都没有 ⇒ 判 FAIL（标识符无处可核验），
+    #   并在 detail 指明「正文缺参考文献节/溯源表节」——判据仍有牙齿。
+    prov_sec = re.split(r"^##\s*溯源(?:表|记录|登记)?\s*$", text, flags=re.M)
+    prov_body = prov_sec[1] if len(prov_sec) > 1 else ""
+    check_body = refs_body + "\n" + prov_body
     bad_ident: list[str] = []
     for line in prov.splitlines():
         s = line.strip()
@@ -862,12 +1109,13 @@ def check_provenance(text: str, work_root: Path, chapter: str, md_path: Path, r:
                 bad_ident.append(ident[:40])
             continue
         # 提取标识符中的可检索锚（PMID 数字 / DOI 串 / ISBN / 中文源名词）
-        anchors = re.findall(r"PMID[:：]?\s*(\d{5,9})|(10\.\d{4,5}/\S+)|(ISBN[^\s|,，]*)|([\u4e00-\u9fff]{2,12}(?:版|典|法|标准|公告|指南|手册))", ident)
+        anchors = re.findall(r"PMID[:：]?\s*(\d{5,9})|(10\.\d{4,5}/[^\s,，;；。、)）\]]+)|(ISBN[^\s|,，]*)|([\u4e00-\u9fff]{2,12}(?:版|典|法|标准|公告|指南|手册))", ident)
         flat = [a for tup in anchors for a in tup if a]
         if not flat:
             # 无法提取锚的来源名：整串进参考文献模糊匹配
             flat = [ident]
-        ok_row = any(a in refs_body for a in flat)
+        # ★P0-4：溯源表 ∪ 参考文献节 任一命中即 PASS
+        ok_row = any(a in check_body for a in flat)
         if not ok_row:
             bad_ident.append(ident[:40])
     # P1-1 口径：唯一标识符覆盖（处数口径已废弃——一处引用多处出现是教材常态）
@@ -877,9 +1125,10 @@ def check_provenance(text: str, work_root: Path, chapter: str, md_path: Path, r:
           cover_ok,
           f"[实] {n_shi} 处；未覆盖标识符: {sorted(uncovered)}" if uncovered
           else f"[实] {n_shi} 处全部溯源（按标识符 {len(ids_text_norm)} 个）")
-    r.add("4.12b", f"溯源行标识符在参考文献中存在（{len(bad_ident)} 条异常）",
+    r.add("4.12b", f"溯源行标识符在参考文献/溯源表中存在（{len(bad_ident)} 条异常）",
           not bad_ident,
-          f"参考文献节找不到对应条目: {bad_ident}" if bad_ident else "全部可对应")
+          (f"正文参考文献节与溯源表节均找不到对应条目: {bad_ident}" if bad_ident
+           else "全部可对应（参考文献节 ∪ 溯源表节）"))
 
 
 # ── 4.12c 引用标签闭环（P2-6 新增）
@@ -1185,6 +1434,13 @@ def main() -> int:
                          "环境无 jupyter 时自动降级为 N/A 而非 FAIL")
     ap.add_argument("--exec-timeout", type=int, default=300,
                     help="单 notebook 执行超时秒数（默认 300）")
+    # ★P0-4（2026-12-11）：相位感知——DELIVER 保持 FAIL 语义，早跑相位把
+    # 「尚未发生的交付态缺项」降级为 WARN，避免中途跑门禁 4 恒假红。
+    # 不给 --phase → 保持历史口径（全部 FAIL），零破坏既有调用方。
+    ap.add_argument("--phase", default=None,
+                    choices=PHASE_ORDER,
+                    help=f"当前相位（默认不指定＝历史口径：全部 FAIL）。"
+                         f"可选：{'/'.join(PHASE_ORDER)}")
     args = ap.parse_args()
 
     work_root = Path(args.work_root).expanduser()
@@ -1194,7 +1450,7 @@ def main() -> int:
         return 2
     text = md_path.read_text(encoding="utf-8")
 
-    r = Result()
+    r = Result(phase=args.phase)
     check_frontmatter(text, r)
     check_headings(text, r)
     check_captions(text, r)

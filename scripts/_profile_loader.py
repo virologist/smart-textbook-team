@@ -78,6 +78,34 @@ def load_section7(work_root: Path, discipline: str, key: str) -> list[str]:
     return [w.strip() for w in re.split(r"[、，,]", m.group(1)) if w.strip()]
 
 
+def load_section7_whitelist(work_root: Path, discipline: str) -> list[str]:
+    """读 profile §7 的 **触发词白名单**（`trigger_whitelist`）→ 词列表。
+
+    ★P0-5（2026-12-11）：白名单语义 = **「这些词出现在触发词命中处时，
+    不算数值陈述」**——典型用途是「表格元数据列名」
+    （`影响位置` / `缺口项` / `数据需求` 等**列标题**）：
+    它们含「死亡率/剂量」等指标词，但本身是**待填的清单条目名**，
+    不是对某个数值的断言 ⇒ 不该要求带 `[实]/[估]` 标签。
+
+    读不到该键 ⇒ 返回 []（不白名单任何词）——**不得**因缺配置而放宽判据。
+    """
+    text = ""
+    local = work_root / "学科标准" / "profile-overrides.md"
+    local_text = read_text(local)
+    if local_text is not None:
+        text = local_text
+    else:
+        expert_dir = Path(__file__).resolve().parent.parent
+        profile = expert_dir / "references" / "profiles" / f"{discipline}.md"
+        profile_text = read_text(profile)
+        if profile_text is not None:
+            text = profile_text
+    m = re.search(r"trigger_whitelist\s*[:：]\s*(.+)", text)
+    if not m:
+        return []
+    return [w.strip() for w in re.split(r"[、，,]", m.group(1)) if w.strip()]
+
+
 def load_term_table(work_root: Path, discipline: str) -> list[dict]:
     """读 profile §5.1 术语表五列表 → [{std, aliases[], forbidden[]}]。
 
